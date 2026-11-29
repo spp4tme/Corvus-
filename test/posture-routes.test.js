@@ -238,6 +238,34 @@ describe('posture : service et routes', () => {
     for (const u of graphies(`/api/hosts/${B.id}/posture`)) assert.equal((await op.api('GET', u)).status, 404, u);
   });
 
+  test('RAPPORTS : HTML autonome et JSON, lecture seule, hôte non accordé 404, rien d\'injecté, aucun secret', async () => {
+    const f = debianGood();
+    f[K(['ss', '-tulnH'])] = ['<img> LISTEN 0 128 0.0.0.0:6379 0.0.0.0:*\n', 0];
+    setHost(A, f, { sudo: true });
+    assert.equal((await op.api('POST', `/api/hosts/${A.id}/posture/audit`)).status, 200);
+    const h = await viewer.api('GET', `/api/hosts/${A.id}/posture/report?format=html`);
+    assert.equal(h.status, 200);
+    assert.match(h.headers.get('content-type'), /text\/html/);
+    assert.match(h.headers.get('content-security-policy'), /default-src 'none'/);
+    assert.equal(h.headers.get('x-content-type-options'), 'nosniff');
+    assert.match(h.headers.get('content-disposition'), /attachment/);
+    assert.equal(typeof h.body, 'string'); 
+    assert.ok(!h.body.includes('<img>') && h.body.includes('&lt;img&gt;/6379'), 'le contenu hostile de l\'hôte est échappé');
+    assert.ok(!/<script|<link|<iframe/i.test(h.body));
+    const j = await viewer.api('GET', `/api/hosts/${A.id}/posture/report?format=json`);
+    assert.equal(j.status, 200); assert.equal(j.body.kind, 'host'); assert.equal(j.body.host.name, 'Hôte A');
+    assert.ok(j.body.audit.results.length >= 25);
+    const dump = JSON.stringify(j.body);
+    for (const secret of ['hostname', 'username', '"u"', '"p"']) assert.ok(!dump.includes(secret), `fuite : ${secret}`);
+    assert.equal((await viewer.api('GET', `/api/hosts/${A.id}/posture/report?format=pdf`)).status, 400);
+    for (const c of [op, nobody]) assert.equal((await c.api('GET', `/api/hosts/${B.id}/posture/report`)).status, 404);
+    assert.equal((await fetch(`${env.base}/api/hosts/${A.id}/posture/report`)).status, 401);
+    const fl = await op.api('GET', '/api/posture/report?format=json');
+    assert.deepEqual(fl.body.hosts.map((x) => x.name), ['Hôte A'], 'le rapport du parc ne contient que les hôtes accordés');
+    assert.deepEqual((await nobody.api('GET', '/api/posture/report?format=json')).body.hosts, []);
+    assert.match(JSON.stringify(ctx.journal.list({ limit: 100, type: 'posture' })), /export json/);
+  });
+
   test('limiteur STRICT : audit d\'un hôte ou d\'un groupe', () => {
     for (const p of ['/hosts/aabbccdd11223344/posture/audit', '/posture/fleet/audit', '/Hosts/aabbccdd11223344/Posture/Audit/', '//posture//fleet/audit']) assert.ok(isStrictPath(p), p);
     assert.ok(!isStrictPath('/hosts/aabbccdd11223344/posture'));

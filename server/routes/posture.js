@@ -15,6 +15,7 @@ import { Users } from '../lib/users.js';
 import { CHECKS } from '../lib/posture/checks.js';
 import { PROFILES } from '../lib/posture/engine.js';
 import { notApplicable } from '../lib/posture/service.js';
+import { hostReport, fleetReport, renderHtml, renderJson } from '../lib/posture/reports.js';
 
 export function postureRoutes(ctx) {
   const r = Router();
@@ -38,6 +39,16 @@ export function postureRoutes(ctx) {
   // Parc : seulement les hôtes accordés ; non auditables (Windows, agent seul) listés à part, hors moyenne.
   r.get('/posture/fleet', (req, res) => res.json(P().fleet(visible(req))));
 
+  r.get('/posture/report', (req, res) => {
+    const format = fmt(req);
+    const list = visible(req);
+    const seen = new Set(); const ex = [];
+    for (const h of list) for (const e of P().exceptionsOf(h.id)) { const k = `${e.hostId}:${e.checkId}`; if (!seen.has(k)) { seen.add(k); ex.push({ ...e, host: e.scope === 'all' ? null : h.name }); } }
+    const report = fleetReport({ fleet: P().fleet(list), exceptions: ex, version: ctx.version });
+    ctx.journal.add({ type: 'posture', event: 'report', user: req.user, ip: req.ip, ok: true, detail: `export ${format} du parc (${list.length} hôte(s))` });
+    send(req, res, report, format, 'corvus-posture-parc');
+  });
+
   // Audit de plusieurs hôtes : UN groupe ou une liste ; operator sur TOUS (sinon 404, comme pour les playbooks).
   r.post('/posture/fleet/audit', operator, async (req, res) => {
     const body = req.body || {};
@@ -60,6 +71,20 @@ export function postureRoutes(ctx) {
   r.get('/hosts/:id/posture', viewer, (req, res) => {
     const host = hostOf(req, 'viewer');
     res.json({ applicable: !notApplicable(host), reason: notApplicable(host), profile: P().profileOf(host.id), audit: P().latest(host.id), exceptions: P().exceptionsOf(host.id) });
+  });
+  // Rapports (HTML autonome imprimable, ou JSON) : lecture seule, droits de lecture sur l'hôte ; l'export est journalisé.
+  const send = (req, res, report, format, name) => {
+    res.set({ 'Content-Disposition': `attachment; filename="${name}.${format}"`, 'X-Content-Type-Options': 'nosniff', 'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'", 'Cache-Control': 'no-store' });
+    if (format === 'json') res.type('application/json; charset=utf-8').send(renderJson(report));
+    else res.type('text/html; charset=utf-8').send(renderHtml(report));
+  };
+  const fmt = (req) => { const f = req.query.format === undefined ? 'html' : String(req.query.format); if (!['html', 'json'].includes(f)) throw new HttpError(400, 'INVALID', 'format : html ou json'); return f; };
+  r.get('/hosts/:id/posture/report', viewer, (req, res) => {
+    const host = hostOf(req, 'viewer');
+    const format = fmt(req);
+    const report = hostReport({ host, audit: P().latest(host.id), updates: ctx.updates?.last(host.id) || null, exceptions: P().exceptionsOf(host.id), version: ctx.version });
+    ctx.journal.add({ type: 'posture', event: 'report', host, user: req.user, ip: req.ip, ok: true, detail: `export ${format}` });
+    send(req, res, report, format, 'corvus-posture-hote');
   });
   r.get('/hosts/:id/posture/history', viewer, (req, res) => { const host = hostOf(req, 'viewer'); res.json({ history: P().history(host.id, req.query.limit) }); });
   r.get('/hosts/:id/posture/diff', viewer, (req, res) => { const host = hostOf(req, 'viewer'); res.json(P().diff(host.id, req.query.audit ? v.id(String(req.query.audit), 'audit') : null)); });
