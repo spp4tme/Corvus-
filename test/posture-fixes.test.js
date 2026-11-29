@@ -138,7 +138,7 @@ describe('corrections : service et routes', () => {
     await sleep(4500); // le délai de la minuterie est passé : elle a été désarmée, donc ne restaure PAS
     assert.ok(fs.readFileSync(conf, 'utf8').startsWith('PermitRootLogin no\n'), 'la minuterie désarmée n\'a rien restauré');
     // le playbook de correction n'est jamais auto-autorisé
-    const pb = ctx.automation.list().find((p) => p.name.startsWith('Correction ssh.root-login'));
+    const pb = ctx.automation.list().find((p) => p.name.startsWith('Posture-fix ssh.root-login'));
     assert.ok(pb); assert.equal(ctx.automation.definitionOf(pb.id).autoAutorise, false);
     const j = JSON.stringify(ctx.journal.list({ limit: 200 }));
     assert.match(j, /ssh\.root-login → ssh\.root-login/); assert.ok(!/ACCESS_CUT|Port 22/.test(j), 'jamais de contenu de fichier dans le journal');
@@ -202,6 +202,6 @@ describe('corrections : service et routes', () => {
     for (const m of ['GET', 'POST']) assert.equal((await nobody.api(m, url, m === 'POST' ? { confirm: true, hostName: H.name } : undefined)).status, 404);
     assert.equal((await fetch(`${env.base}${url}`, { method: 'POST' })).status, 401);
     assert.equal(fs.readFileSync(conf, 'utf8'), 'Port 22\nPermitRootLogin yes\nPasswordAuthentication yes\n', 'aucun refus n\'a touché l\'hôte');
-    assert.equal(ctx.automation.list().filter((p) => p.name.startsWith('Correction ')).length >= 0, true);
+    assert.equal(ctx.automation.list().filter((p) => p.name.startsWith('Posture-fix ')).length >= 0, true);
   });
 });

@@ -12,6 +12,7 @@ import * as v from '../lib/validate.js';
 import { HttpError } from '../lib/validate.js';
 import { roleGuard } from '../lib/access.js';
 import { Users } from '../lib/users.js';
+import { isReserved } from '../lib/automation/service.js';
 
 export function automationRoutes(ctx) {
   const r = Router();
@@ -28,6 +29,7 @@ export function automationRoutes(ctx) {
 
   /** Playbook visible par ce compte : admin, ou opérateur accordé sur TOUS les hôtes cibles. */
   const runnable = (user, def) => {
+    if (isReserved(def.name)) return user.role === 'admin'; // correction de posture : invisible pour les opérateurs
     if (user.role === 'admin') return true;
     const hosts = A.resolveTargets(def);
     return hosts.length > 0 && hosts.every((h) => Users.atLeast(ctx.users.hostRole(user, h), 'operator'));

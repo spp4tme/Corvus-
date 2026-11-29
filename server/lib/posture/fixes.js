@@ -12,6 +12,7 @@ import { HttpError } from '../validate.js';
 import { remediationCatalog, paramDefs, TIMER_SEC } from './remediations.js';
 import { checkById } from './checks.js';
 import { notApplicable } from './service.js';
+import { RESERVED_PREFIX } from '../automation/service.js';
 
 const RID_RE = /^[a-f0-9]{16}$/;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -45,15 +46,15 @@ export class FixService {
   }
 
   #ensurePlaybook(host, key, r, { user, ip }) {
-    const name = `Correction ${key} ${host.id}`.slice(0, 64);
+    const name = `${RESERVED_PREFIX}${key} ${host.id}`.slice(0, 64);
     const input = {
       name, description: `Correction guidée de posture (${r.title}). Fabriquée par Corvus : ne la modifiez pas à la main.`,
       params: paramDefs(r), steps: r.steps.map((s) => ({ name: s.name.slice(0, 100), run: s.run, timeoutSec: s.timeoutSec || 120 })),
       targets: { hostIds: [host.id] }, autoAutorise: false,
     };
     const found = this.automation.list().find((p) => p.name === name);
-    if (found) return this.automation.update(found.id, input, { user, ip }).id;
-    return this.automation.create(input, { user, ip }).id;
+    if (found) return this.automation.update(found.id, input, { user, ip, internal: true }).id;
+    return this.automation.create(input, { user, ip, internal: true }).id;
   }
 
   /** Lance la correction. Rend tout de suite ; le suivi se fait par `view(fixId)`. */
@@ -68,8 +69,8 @@ export class FixService {
     const values = { rid, ...(r.needsPort ? { port: host.port } : {}) };
     const authorize = (h) => { if (h.id !== host.id) throw new HttpError(404, 'NOT_FOUND', 'Hôte introuvable'); };
     // Prévisualisation (n'exécute rien) : exigée par le moteur pour un playbook « danger » ; inoffensive sinon.
-    await this.runs.start({ playbookId, values, dry: true, user, ip, authorize });
-    const { runId } = await this.runs.start({ playbookId, values, confirm: true, user, ip, authorize });
+    await this.runs.start({ playbookId, values, dry: true, user, ip, authorize, internal: true });
+    const { runId } = await this.runs.start({ playbookId, values, confirm: true, user, ip, authorize, internal: true });
     const fix = { id: crypto.randomBytes(8).toString('hex'), hostId: host.id, hostName: host.name, checkId, key: p.key, rid, runId, status: 'running', timer: r.timer, cutsAccess: r.cutsAccess, startedAt: this.now(), message: null };
     this.fixes.set(fix.id, fix);
     this.journal.add({ type: 'posture', event: 'fix-start', host, user, ip, ok: true, detail: `${checkId} → ${p.key}${r.cutsAccess ? ' (peut couper l\'accès : filet de retour arrière)' : ''}` });

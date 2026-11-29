@@ -201,6 +201,6 @@ test('corrections guidées : routeur monté SANS accessGuard — seul un adminis
     }
   }
   assert.equal(env.corvus.ctx.fixes.fixes.size, 0, 'aucune correction lancée');
-  assert.equal(env.corvus.ctx.automation.list().filter((p) => p.name.startsWith('Correction ')).length, 0, 'aucun playbook fabriqué');
+  assert.equal(env.corvus.ctx.automation.list().filter((p) => p.name.startsWith('Posture-fix ')).length, 0, 'aucun playbook fabriqué');
   assert.equal(await call('admin', 'GET', `/hosts/${id}/posture/fix/ssh.root-login`), 404, 'hôte inexistant : 404, jamais 500');
 });

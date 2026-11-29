@@ -17,7 +17,7 @@ import { lineDiff } from '../rewind.js';
 import { unsupportedReason } from '../agent-support.js';
 import { coerceValues, render, scanTemplate, PlaybookError } from './params.js';
 import { runPlaybook } from './runner.js';
-import { asHttp } from './service.js';
+import { asHttp, isReserved } from './service.js';
 
 const newId = () => crypto.randomBytes(8).toString('hex');
 const PREVIEW_TTL_MS = 15 * 60_000;
@@ -77,10 +77,12 @@ export class RunManager extends EventEmitter {
    * @param {string} [o.ip]
    * @param {(host: object) => void} [o.authorize] lève si le compte n'a pas le droit « operator » sur cet hôte
    */
-  async start({ playbookId, values = {}, confirm = false, dry = false, trigger = 'manual', user = null, actor = null, ip = null, authorize = null }) {
+  async start({ playbookId, values = {}, confirm = false, dry = false, trigger = 'manual', user = null, actor = null, ip = null, authorize = null, internal = false }) {
     const A = this.automation;
     if (!A.enabled) throw new HttpError(409, 'AUTOMATION_DISABLED', 'L\'automatisation est désactivée (interrupteur général) : activez-la dans Playbooks avant de lancer quoi que ce soit');
     const def = A.definitionOf(playbookId);
+    // Audit 1.4 : une correction de posture ne se lance que par FixService (confirmation renforcée, droit « administrateur de l'hôte », vérification de l'accès).
+    if (isReserved(def.name) && !internal) throw new HttpError(409, 'RESERVED', 'Ce playbook est une correction de posture : lancez-la depuis l\'écran Conformité');
     const hosts = A.resolveTargets(def);
     if (!hosts.length) throw new HttpError(409, 'NO_TARGETS', 'Ce playbook ne vise plus aucun hôte existant');
     if (authorize) {

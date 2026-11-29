@@ -32,12 +32,12 @@ export function remediationCatalog({ prefix = '', reload = 'systemctl reload ssh
   const sshdSetting = (key, value) => [
     {
       name: 'Poser le filet de retour arrière (sauvegarde + minuterie sur l\'hôte)',
-      run: `${H}\nRID={{rid}}; BAK="${RB('bak')}"; PIDF="${RB('pid')}"; SCR="${RB('sh')}"\n$S cp -p "${CONF}" "$BAK" || exit 1\nprintf '%s\\n' 'sleep ${timerSec}' "cp -p '$BAK' '${CONF}' && { ${reload}; }" "rm -f '$BAK' '$PIDF' '$SCR'" | $S tee "$SCR" >/dev/null\n$S sh -c "nohup sh '$SCR' >/dev/null 2>&1 </dev/null & echo \\$! > '$PIDF'"\necho "Filet posé : la configuration sera restaurée dans ${timerSec} s si personne ne l'annule."`,
+      run: `${H}\nRID={{rid}}\ncase "$RID" in *[!a-f0-9]*) echo "identifiant de correction invalide"; exit 1;; esac; [ "\${#RID}" -eq 16 ] || { echo "identifiant de correction invalide"; exit 1; }\nBAK="${RB('bak')}"; PIDF="${RB('pid')}"; SCR="${RB('sh')}"\n$S cp -p "${CONF}" "$BAK" || exit 1\nprintf '%s\\n' 'sleep ${timerSec}' "cp -p '$BAK' '${CONF}' && { ${reload}; }" "rm -f '$BAK' '$PIDF' '$SCR'" | $S tee "$SCR" >/dev/null\n$S sh -c "nohup sh '$SCR' >/dev/null 2>&1 </dev/null & echo \\$! > '$PIDF'"\necho "Filet posé : la configuration sera restaurée dans ${timerSec} s si personne ne l'annule."`,
       timeoutSec: 60,
     },
     {
       name: `Régler ${key} sur ${value} (validé avant rechargement)`,
-      run: `${H}\nRID={{rid}}; BAK="${RB('bak')}"; TMP="$(mktemp)"\n{ echo "${key} ${value}"; grep -v -i -E "^[[:space:]]*${key}[[:space:]=]" "${CONF}"; } > "$TMP"\n$S cp "$TMP" "${CONF}"; rm -f "$TMP"\nif ! $S ${check} 2>&1; then echo "Configuration refusée par sshd : restauration immédiate."; $S cp -p "$BAK" "${CONF}"; exit 1; fi\n{ ${reload}; } 2>&1\necho "${key} ${value} appliqué."`,
+      run: `${H}\nRID={{rid}}\ncase "$RID" in *[!a-f0-9]*) echo "identifiant de correction invalide"; exit 1;; esac; [ "\${#RID}" -eq 16 ] || { echo "identifiant de correction invalide"; exit 1; }\nBAK="${RB('bak')}"; TMP="$(mktemp)"\n{ echo "${key} ${value}"; grep -v -i -E "^[[:space:]]*${key}[[:space:]=]" "${CONF}"; } > "$TMP"\n$S cp "$TMP" "${CONF}"; rm -f "$TMP"\nif ! $S ${check} 2>&1; then echo "Configuration refusée par sshd : restauration immédiate."; $S cp -p "$BAK" "${CONF}"; exit 1; fi\n{ ${reload}; } 2>&1\necho "${key} ${value} appliqué."`,
       timeoutSec: 60,
     },
   ];
@@ -53,7 +53,7 @@ export function remediationCatalog({ prefix = '', reload = 'systemctl reload ssh
     'fw.enable': {
       title: 'Activer le pare-feu ufw (SSH autorisé d\'abord)', cutsAccess: true, timer: true, needsPort: true,
       steps: [
-        { name: 'Poser le filet de retour arrière (désactivation d\'ufw dans le délai)', run: `${H}\nRID={{rid}}; PIDF="${RB('pid')}"; SCR="${RB('sh')}"\ncommand -v ufw >/dev/null 2>&1 || { echo "ufw n'est pas installé : correction non applicable."; exit 1; }\nprintf '%s\\n' 'sleep ${timerSec}' 'ufw disable' "rm -f '$PIDF' '$SCR'" | $S tee "$SCR" >/dev/null\n$S sh -c "nohup sh '$SCR' >/dev/null 2>&1 </dev/null & echo \\$! > '$PIDF'"\necho "Filet posé : ufw sera désactivé dans ${timerSec} s si personne ne l'annule."`, timeoutSec: 60 },
+        { name: 'Poser le filet de retour arrière (désactivation d\'ufw dans le délai)', run: `${H}\nRID={{rid}}\ncase "$RID" in *[!a-f0-9]*) echo "identifiant de correction invalide"; exit 1;; esac; [ "\${#RID}" -eq 16 ] || { echo "identifiant de correction invalide"; exit 1; }\nPIDF="${RB('pid')}"; SCR="${RB('sh')}"\ncommand -v ufw >/dev/null 2>&1 || { echo "ufw n'est pas installé : correction non applicable."; exit 1; }\nprintf '%s\\n' 'sleep ${timerSec}' 'ufw disable' "rm -f '$PIDF' '$SCR'" | $S tee "$SCR" >/dev/null\n$S sh -c "nohup sh '$SCR' >/dev/null 2>&1 </dev/null & echo \\$! > '$PIDF'"\necho "Filet posé : ufw sera désactivé dans ${timerSec} s si personne ne l'annule."`, timeoutSec: 60 },
         { name: 'Autoriser SSH puis activer ufw', run: `${H}\n$S ufw allow {{port}}/tcp 2>&1 && $S ufw --force enable 2>&1`, timeoutSec: 60 },
       ],
       undo: 'sudo ufw disable',
