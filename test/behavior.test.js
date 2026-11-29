@@ -2,7 +2,7 @@
 import { test, describe, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { startCorvus } from './helpers/corvus.js';
-import { aggregateDestination } from '../server/lib/behavior.js';
+import { aggregateDestination, criticalDaemon } from '../server/lib/behavior.js';
 
 const DAY = 86_400_000;
 
@@ -11,6 +11,25 @@ describe('agrégation des destinations', () => {
     assert.equal(aggregateDestination('203.0.113.45:443'), '203.0.113.0/24:443');
     assert.equal(aggregateDestination('[2001:db8:1:2::5]:22'), '2001:db8:1::/48:22');
     assert.equal(aggregateDestination(undefined), '?');
+  });
+});
+
+describe('démons système critiques (jamais gelés automatiquement)', () => {
+  test('nom connu ET binaire dans un dossier système', () => {
+    assert.equal(criticalDaemon({ exe: '/usr/lib/postgresql/16/bin/postgres' }), true);
+    assert.equal(criticalDaemon({ exe: '/usr/sbin/mysqld', comm: 'mysqld' }), true);
+    assert.equal(criticalDaemon({ exe: '/lib/systemd/systemd-journald', comm: 'systemd-journal' }), true);
+    assert.equal(criticalDaemon({ comm: 'kworker/0:1' }), true, 'sans exe (thread noyau) : prudence');
+  });
+  test('un homonyme hors dossier système, ou un programme ordinaire, n\'est pas protégé', () => {
+    assert.equal(criticalDaemon({ exe: '/tmp/postgres' }), false, 'un rançongiciel renommé reste gelable');
+    assert.equal(criticalDaemon({ exe: '/home/u/.local/bin/x', comm: 'postgres' }), false, 'comm falsifié (prctl)');
+    assert.equal(criticalDaemon({ exe: '/usr/bin/python3', comm: 'python3' }), false);
+    assert.equal(criticalDaemon({ exe: '/opt/node/bin/node' }), false);
+  });
+  test('entrées hostiles ou absentes', () => {
+    for (const v of [undefined, null, {}, { exe: 42 }, { exe: '' }, { comm: ['postgres'] }, { exe: 'x'.repeat(100_000) }]) assert.equal(criticalDaemon(v), false);
+    assert.equal(criticalDaemon({ exe: '/USR/lib/postgresql/bin/postgres' }), false, 'casse : /USR n\'est pas un dossier système');
   });
 });
 
@@ -87,6 +106,22 @@ describe('empreinte du normal', () => {
     assert.deepEqual(frozen, [[hostId, 'proc.freeze', { pid: 222, start: 22 }]]);
     const j = db.all("SELECT event FROM audit WHERE type = 'behavior'").map((r) => r.event);
     assert.ok(j.includes('auto-freeze') && j.includes('anomaly'));
+  });
+
+  test('gel automatique : un démon système critique n\'est jamais gelé, un homonyme hors dossier système l\'est', async () => {
+    const db = env.corvus.ctx.db;
+    frozen.length = 0;
+    // L'heure courante est toujours « creuse » et le gel automatique activé (test précédent).
+    behavior.ingest(hostId, start('/usr/lib/postgresql/16/bin/postgres', { pid: 333, start: 33 }));
+    behavior.ingest(hostId, start('/tmp/postgres', { pid: 444, start: 44 }));
+    // Rançongiciel : l'agent désigne (à tort) postgres comme écrivain principal.
+    const writers = [{ pid: 1048, start: 3891, exe: '/usr/lib/postgresql/16/bin/postgres', uid: 111, writtenBytes: 1e6 }];
+    behavior.ingest(hostId, { type: 'canary.touched', ts: Date.now(), body: { path: '/srv/!corvus-leurre.txt', change: 'file.deleted', writers } });
+    await new Promise((r) => setTimeout(r, 50));
+    assert.deepEqual(frozen, [[hostId, 'proc.freeze', { pid: 444, start: 44 }]], 'seul /tmp/postgres est gelé');
+    const a = db.get("SELECT message FROM alerts WHERE kind = 'ransom:canary:/srv/!corvus-leurre.txt'");
+    assert.match(a.message, /gel automatique refusé : \/usr\/lib\/postgresql\/16\/bin\/postgres est un démon système critique/);
+    assert.ok(db.all("SELECT detail FROM audit WHERE type = 'behavior' AND event = 'auto-freeze-refused'").some((r) => r.detail.includes('pid 333')));
   });
 
   test('l\'heure de l\'agent ne pilote pas l\'apprentissage (Pi resté en 1970, événements antidatés)', async () => {

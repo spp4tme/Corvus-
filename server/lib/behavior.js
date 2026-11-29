@@ -22,6 +22,22 @@ export function aggregateDestination(remote) {
   return remote || '?';
 }
 
+// Démons dont le gel automatique ferait plus de dégâts qu'un ransomware présumé. Même liste que l'agent
+// (`agent/src/ransom.rs`, NEVER_AUTO) : deuxième barrière si l'agent désigne quand même l'un d'eux.
+const CRITICAL_DAEMONS = ['postgres', 'postmaster', 'mysqld', 'mariadbd', 'mongod', 'redis-server', 'dockerd', 'containerd',
+  'systemd-journal', 'journald', 'cron', 'rsyslogd', 'systemd', 'kworker'];
+// Binaires installés par le système (écriture réservée à root). Un programme qui s'appelle simplement « postgres »
+// depuis /tmp ou /home n'est PAS protégé : sinon il suffirait à un rançongiciel de se renommer.
+const SYSTEM_DIRS = ['/usr/', '/bin/', '/sbin/', '/lib/', '/lib64/'];
+
+/** Le processus (exe, comm) est-il un démon système critique qu'aucun gel AUTOMATIQUE ne doit viser ? */
+export function criticalDaemon(proc) {
+  const exe = typeof proc?.exe === 'string' ? proc.exe : '';
+  const names = [typeof proc?.comm === 'string' ? proc.comm : '', exe.split('/').pop()].filter(Boolean);
+  if (!names.some((n) => CRITICAL_DAEMONS.some((d) => n.startsWith(d)))) return false;
+  return !exe || SYSTEM_DIRS.some((d) => exe.startsWith(d));
+}
+
 export class Behavior {
   constructor({ db, alerts, journal, hosts, agents, config }) {
     Object.assign(this, { db, alerts, journal, hosts, agents });
@@ -109,7 +125,9 @@ export class Behavior {
     const message = `${name} : ${what} — ${item.replaceAll('|', ' · ')}${via}${quiet ? ' · pendant une heure habituellement calme' : ''}`;
     this.alerts?.raise({ kind: `anomaly:${kind}:${item}`.slice(0, 120), severity, message, hostId, data: { kind, item, quiet, lineage: event.body.lineage, pid: event.body.pid } });
     this.journal?.add({ type: 'behavior', event: 'anomaly', host, user: null, ip: null, ok: false, detail: `${kind} ${item}${quiet ? ' [heure creuse]' : ''}` });
-    if (severity === 'critical' && this.autoFreeze(hostId) && event.body.pid && event.body.start) {
+    if (severity === 'critical' && this.autoFreeze(hostId) && event.body.pid && event.body.start && criticalDaemon(event.body)) {
+      this.journal?.add({ type: 'behavior', event: 'auto-freeze-refused', host, user: null, ip: null, ok: false, detail: `pid ${event.body.pid} ${event.body.exe} : démon système critique, gel automatique refusé` });
+    } else if (severity === 'critical' && this.autoFreeze(hostId) && event.body.pid && event.body.start) {
       this.agents?.request(hostId, 'proc.freeze', { pid: event.body.pid, start: event.body.start }).then(() => {
         this.journal?.add({ type: 'behavior', event: 'auto-freeze', host, user: null, ip: null, detail: `pid ${event.body.pid} ${event.body.exe} gelé automatiquement` });
         this.alerts?.raise({ kind: `anomaly:frozen:${event.body.pid}`, severity: 'critical', hostId, message: `${name} : ${event.body.exe} gelé automatiquement — autorisez-le (dégeler) ou tuez-le depuis Radiographie` });
@@ -139,7 +157,8 @@ export class Behavior {
       : `${body.count} fichiers chiffrés en ${body.windowSec} s (ex. ${(body.sample || []).slice(0, 2).join(', ')})`;
     const actions = [];
     const reactions = [];
-    if (this.autoFreeze(hostId) && top) reactions.push(this.agents.request(hostId, 'proc.freeze', { pid: top.pid, start: top.start }).then(() => actions.push(`${top.exe} (pid ${top.pid}) gelé`)));
+    if (this.autoFreeze(hostId) && top && criticalDaemon(top)) actions.push(`gel automatique refusé : ${top.exe} est un démon système critique`);
+    else if (this.autoFreeze(hostId) && top) reactions.push(this.agents.request(hostId, 'proc.freeze', { pid: top.pid, start: top.start }).then(() => actions.push(`${top.exe} (pid ${top.pid}) gelé`)));
     if (this.autoIsolate(hostId)) reactions.push(this.agents.request(hostId, 'net.isolate', { ttlSec: this.isolateTtl(hostId) }).then(() => actions.push(`hôte isolé du réseau ${this.isolateTtl(hostId)} s (Tailscale et Corvus conservés)`)));
     Promise.allSettled(reactions).then((res) => {
       res.filter((x) => x.status === 'rejected').forEach((x) => actions.push(`réaction impossible : ${x.reason?.message}`));

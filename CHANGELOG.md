@@ -4,6 +4,21 @@ Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/). Les versi
 Publier une version : mettre à jour ce fichier, `package.json` et `agent/Cargo.toml`, puis `git tag vX.Y.Z && git push origin vX.Y.Z`
 (le workflow `.github/workflows/release.yml` fait le reste).
 
+## [Non publié]
+
+### Sécurité
+- **Un démon système critique n'est plus jamais gelé automatiquement, même si l'agent le désigne.** Lors d'un essai réel (25/11), un ancien
+  agent avait désigné PostgreSQL comme « écrivain principal » d'une attaque simulée : le gel automatique l'a figé. L'attribution avait été
+  corrigée côté agent (`96034f4`), mais rien d'autre ne protégeait la base. Deux barrières de plus :
+  - **serveur** : le gel automatique (anti-ransomware et anomalie à heure creuse) refuse un démon critique ; l'alerte indique « gel
+    automatique refusé », le journal note `auto-freeze-refused` ; l'isolement réseau s'applique normalement ;
+  - **agent** : `proc.freeze` refuse un démon critique (« Arrêter » reste possible).
+- **Démon critique = nom connu ET binaire dans `/usr`, `/bin`, `/sbin` ou `/lib`** (côté serveur et agent, y compris pour désigner
+  l'écrivain). Avant, le nom seul suffisait : un rançongiciel nommé `postgres` lancé depuis `/tmp` n'était jamais désigné ni gelé.
+
+### Pas fait / limites
+- Testé par la suite automatique (agent simulé côté serveur, tests unitaires Rust) ; **pas encore observé sur une machine réelle**.
+
 ## [1.3.1] - 2026-11-28
 
 Correctif d'interface, trouvé en essayant un PC Windows suivi par un hôte « agent seul » : l'agent fonctionnait (connecté, métriques envoyées) mais l'interface n'affichait rien.

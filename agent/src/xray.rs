@@ -300,6 +300,11 @@ pub fn check_target(pid: u32, start: u64) -> Result<Proc, String> {
 #[cfg(target_os = "linux")]
 pub fn signal(pid: u32, start: u64, sig: i32) -> Result<Value, String> {
     let p = check_target(pid, start)?;
+    // Deuxième barrière (la première est côté serveur) : figer une base de données ou le journal bloquerait le
+    // service tout entier. Tuer reste possible (action explicite, confirmée dans l'interface).
+    if sig == libc::SIGSTOP && crate::ransom::never_auto(&p.comm, &p.exe) {
+        return Err(format!("gel refusé : {} est un démon système critique (le figer bloquerait le service)", p.comm));
+    }
     // SAFETY : kill n'a pas d'effet mémoire ; pid et signal validés ci-dessus.
     let rc = unsafe { libc::kill(pid as i32, sig) };
     if rc != 0 { return Err(format!("kill a échoué : {}", std::io::Error::last_os_error())); }

@@ -118,21 +118,28 @@ impl IoTracker {
         v.sort_by_key(|x| std::cmp::Reverse(x.1));
         v.into_iter().filter_map(|(pid, delta)| {
             let p = all.get(&pid)?;
-            if never_auto(&p.comm) || !touches_dirs(pid, dirs) { return None; }
+            if never_auto(&p.comm, &p.exe) || !touches_dirs(pid, dirs) { return None; }
             Some(json!({ "pid": pid, "start": p.start, "exe": p.exe, "uid": p.uid, "writtenBytes": delta }))
         }).take(n).collect()
     }
 }
 
 /// Démons dont le gel automatique ferait plus de dégâts qu'un ransomware présumé (bases de données, moteurs de
-/// conteneurs, journal, planificateur) : jamais désignés comme écrivain principal.
+/// conteneurs, journal, planificateur) : jamais désignés comme écrivain principal, jamais gelés.
+/// Même liste côté serveur (`server/lib/behavior.js`, CRITICAL_DAEMONS).
 const NEVER_AUTO: [&str; 14] = [
     "postgres", "postmaster", "mysqld", "mariadbd", "mongod", "redis-server", "dockerd", "containerd", "systemd-journal",
     "journald", "cron", "rsyslogd", "systemd", "kworker",
 ];
 
-pub fn never_auto(comm: &str) -> bool {
-    NEVER_AUTO.iter().any(|n| comm.starts_with(n))
+/// Binaires installés par le système (écriture réservée à root).
+const SYSTEM_DIRS: [&str; 5] = ["/usr/", "/bin/", "/sbin/", "/lib/", "/lib64/"];
+
+/// Démon critique : nom connu ET binaire dans un dossier système. Un programme qui s'appelle simplement
+/// « postgres » depuis /tmp ou /home n'est PAS protégé (sinon un rançongiciel n'aurait qu'à se renommer).
+/// Sans exe connu (thread noyau, processus déjà mort), le nom seul suffit : prudence.
+pub fn never_auto(comm: &str, exe: &str) -> bool {
+    NEVER_AUTO.iter().any(|n| comm.starts_with(n)) && (exe.is_empty() || SYSTEM_DIRS.iter().any(|d| exe.starts_with(d)))
 }
 
 /// Dossier parent d'un chemin (chaîne), sans toucher au disque.
@@ -242,8 +249,13 @@ mod tests {
 
     #[test]
     fn les_demons_critiques_ne_sont_jamais_proposes() {
-        for c in ["postgres", "mariadbd", "dockerd", "systemd-journald", "cron"] { assert!(never_auto(c), "{c}"); }
-        for c in ["python3", "mv", "ransom", "openssl"] { assert!(!never_auto(c), "{c}"); }
+        for (c, e) in [("postgres", "/usr/lib/postgresql/16/bin/postgres"), ("mariadbd", "/usr/sbin/mariadbd"), ("dockerd", "/usr/bin/dockerd"),
+            ("systemd-journal", "/lib/systemd/systemd-journald"), ("cron", "/usr/sbin/cron"), ("kworker/0:1", "")] {
+            assert!(never_auto(c, e), "{c}");
+        }
+        for c in ["python3", "mv", "ransom", "openssl"] { assert!(!never_auto(c, "/usr/bin/x"), "{c}"); }
+        // Homonymes hors dossier système : un rançongiciel renommé reste désignable et gelable.
+        for e in ["/tmp/postgres", "/home/u/.local/bin/postgres", "/USR/bin/postgres", "/var/tmp/usr/bin/cron"] { assert!(!never_auto("postgres", e), "{e}"); }
         assert_eq!(parent_dir("/tmp/x/a.doc").as_deref(), Some("/tmp/x"));
         assert_eq!(parent_dir("a"), None);
     }

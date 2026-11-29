@@ -159,7 +159,7 @@ impl Collector {
     fn writers(&self, dirs: &[String]) -> Vec<Value> {
         let mut count: std::collections::HashMap<(u32, u64), (u64, &xray::Proc)> = std::collections::HashMap::new();
         for (_, w) in &self.writes {
-            if !dirs.iter().any(|d| w.path.starts_with(d.as_str())) || ransom::never_auto(&w.proc.comm) { continue; }
+            if !dirs.iter().any(|d| w.path.starts_with(d.as_str())) || ransom::never_auto(&w.proc.comm, &w.proc.exe) { continue; }
             count.entry((w.proc.pid, w.proc.start)).or_insert((0, &w.proc)).0 += 1;
         }
         let mut v: Vec<(u64, &xray::Proc)> = count.into_values().collect();
