@@ -54,10 +54,17 @@ pub fn verify_server(server_public_b64: &str, my_challenge_b64: &str, signature_
 mod tests {
     use super::*;
     use rand::rngs::OsRng;
+    use rand::RngCore;
+
+    fn clef_aleatoire() -> SigningKey {
+        let mut graine = [0u8; 32];
+        OsRng.fill_bytes(&mut graine);
+        SigningKey::from_bytes(&graine)
+    }
 
     #[test]
     fn la_signature_du_serveur_est_verifiee() {
-        let serveur = SigningKey::generate(&mut OsRng);
+        let serveur = clef_aleatoire();
         let pub_b64 = B64.encode(serveur.verifying_key().to_bytes());
         let defi = "AAAA";
         let sig: Signature = serveur.sign(&signed_text("server", defi));
@@ -71,7 +78,7 @@ mod tests {
 
     #[test]
     fn la_signature_de_l_agent_a_le_role_agent() {
-        let agent = SigningKey::generate(&mut OsRng);
+        let agent = clef_aleatoire();
         let sig = sign_challenge(&agent, "defi");
         let bytes: [u8; 64] = B64.decode(sig).unwrap().try_into().unwrap();
         assert!(agent.verifying_key().verify(&signed_text("agent", "defi"), &Signature::from_bytes(&bytes)).is_ok());
