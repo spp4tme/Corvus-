@@ -433,4 +433,30 @@ CREATE TABLE posture_exceptions (
 ) WITHOUT ROWID;
 `,
   },
+  {
+    version: 8,
+    name: 'mises à jour : dernière analyse par hôte, historique des applications (sans sortie des commandes)',
+    sql: `
+CREATE TABLE host_updates (
+  host_id TEXT PRIMARY KEY,
+  at INTEGER NOT NULL,
+  data TEXT NOT NULL
+);
+CREATE TABLE update_runs (
+  id TEXT PRIMARY KEY,
+  host_id TEXT NOT NULL,
+  host_name TEXT,
+  manager TEXT,
+  security_only INTEGER NOT NULL DEFAULT 0,
+  status TEXT NOT NULL,
+  started_at INTEGER NOT NULL,
+  ended_at INTEGER,
+  steps TEXT,
+  reboot_required INTEGER,
+  message TEXT,
+  by_user TEXT
+);
+CREATE INDEX update_runs_host ON update_runs(host_id, started_at DESC);
+`,
+  },
 ];

@@ -35,6 +35,10 @@ const GLOBAL_RULES = [
   // Posture (jalon 1.4) : lire = viewer ; auditer un groupe = operator (les droits SUR CHAQUE HÔTE sont revérifiés) ; exceptions globales = admin.
   ['POST', /^\/posture\/fleet\/audit\/?$/i, 'operator'],
   [ANY, /^\/posture\/exceptions(\/|$)/i, 'admin'],
+  // Mises à jour (jalon 1.4) : appliquer et annuler = operator (droits revérifiés SUR CHAQUE HÔTE) ; fenêtre de maintenance = admin.
+  ['POST', /^\/updates\/apply\/?$/i, 'operator'],
+  ['POST', /^\/updates\/runs\/[^/]+\/cancel\/?$/i, 'operator'],
+  ['PUT', /^\/updates\/window\/?$/i, 'admin'],
 ];
 
 const forbidden = (msg) => new HttpError(403, 'FORBIDDEN', msg);

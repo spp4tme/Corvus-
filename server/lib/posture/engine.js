@@ -9,7 +9,7 @@
 //  - sans droit root, un contrôle qui en exige un est « non vérifiable » avec la raison : jamais « échec », jamais de mot de passe sudo
 //    (uniquement `sudo -n`, qui échoue au lieu d'en demander un).
 import crypto from 'node:crypto';
-import { assertReadOnly, shellOf } from './readonly.js';
+import { assertReadOnly, q } from './readonly.js';
 
 export const STATUS = Object.freeze({ PASS: 'pass', FAIL: 'fail', UNVERIFIABLE: 'unverifiable', NA: 'na' });
 export const SEVERITY_WEIGHT = Object.freeze({ critical: 10, high: 6, medium: 3, low: 1 });
@@ -29,10 +29,22 @@ const DENIED = /password is required|a terminal is required|is not in the sudoer
 const MISSING = /not found|no such file or directory|command not found|n'existe pas|unknown (?:unit|command)|could not be found|not-found/i;
 
 /** Texte court issu d'un hôte : sans caractère de contrôle, borné, sans empreinte de mot de passe. */
-export function clean(text, max = DEFAULT_LIMITS.maxText) {
-  return String(text ?? '')
+export function clean(text, max = DEFAULT_LIMITS.maxText, { keepNewlines = false } = {}) {
+  const t = String(text ?? '')
     .replace(/\$(?:1|2[abxy]?|5|6|7|y|gy|md5|sha1|sha256|sha512)\$[./A-Za-z0-9$,=+-]{6,}/g, '***') // empreintes crypt(3) : jamais conservées
-    .replace(/[\u0000-\u001f\u007f]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, max);
+    .replace(/\u001b\[[0-9;?]*[ -/]*[@-~]/g, ''); // séquences d'échappement de terminal
+  // keepNewlines : sortie en direct d'une commande (sauts de ligne conservés, autres caractères de contrôle remplacés).
+  if (keepNewlines) return t.replace(/\r\n?/g, '\n').replace(/[\u0000-\u0009\u000b-\u001f\u007f]+/g, ' ').slice(0, max);
+  return t.replace(/[\u0000-\u001f\u007f]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, max);
+}
+
+/** Lance des commandes (validées par `validate`) en UN script et rend l'accesseur de leurs résultats. Sert aussi aux mises à jour. */
+export async function runCommands({ exec, commands, ctx = null, validate = assertReadOnly, timeoutMs = 60_000, maxBytes = 2 * 1024 * 1024, perCommandBytes = 128 * 1024 }) {
+  const nonce = crypto.randomBytes(12).toString('hex');
+  const { script, plan } = buildScript(commands, nonce, ctx, validate);
+  const r = script ? await exec(script, { timeoutMs, maxBytes }) : { stdout: '' };
+  const text = Buffer.isBuffer(r.stdout) ? r.stdout.toString('utf8') : String(r.stdout ?? '');
+  return accessor(parseOutput(text, nonce, plan, { ...DEFAULT_LIMITS, perCommandBytes }));
 }
 
 // --- Contexte de l'hôte ------------------------------------------------------------------------------------------------------------
@@ -79,15 +91,15 @@ function effective(argv, ctx) {
   return { argv, run: ctx?.sudo !== false };
 }
 
-export function buildScript(commands, nonce, ctx = null) {
+export function buildScript(commands, nonce, ctx = null, validate = assertReadOnly) {
   const lines = [];
   const plan = [];
   commands.forEach((argv, i) => {
-    assertReadOnly(argv); // défense en profondeur : refus à l'exécution même si le catalogue a été modifié après coup
+    validate(argv); // défense en profondeur : refus à l'exécution même si le catalogue a été modifié après coup
     const e = effective(argv, ctx);
     plan.push({ key: key(argv), run: e.run });
     if (!e.run) return;
-    lines.push(`printf '\\n<<CV:${nonce}:${i}:B>>\\n'`, `${shellOf(e.argv)} 2>&1`, `printf '\\n<<CV:${nonce}:${i}:E:%s>>\\n' "$?"`);
+    lines.push(`printf '\\n<<CV:${nonce}:${i}:B>>\\n'`, `${e.argv.map(q).join(' ')} 2>&1`, `printf '\\n<<CV:${nonce}:${i}:E:%s>>\\n' "$?"`);
   });
   return { script: lines.join('\n'), plan };
 }

@@ -174,3 +174,20 @@ test('posture : routeur monté SANS accessGuard — un compte trop faible est re
   // un administrateur dont l'hôte n'existe pas : 404, jamais 500
   assert.equal(await call('admin', 'GET', `/hosts/${id}/posture`), 404);
 });
+
+test('mises à jour : routeur monté SANS accessGuard — un compte trop faible est refusé par le routeur lui-même', async () => {
+  const id = '0123456789abcdef';
+  const refuse = (st, u, msg) => assert.ok(st === 403 || (st === 404 && /^\/hosts\//i.test(u)), `${msg} → ${st}`); // hôte non accordé : 404 de hostBarrier, jamais 200
+  for (const [m, u, b] of [['GET', '/updates/fleet'], ['GET', '/Updates/Window/'], ['POST', '/updates/apply', { hostIds: [id], confirm: true }], ['GET', `/hosts/${id}/updates`], ['POST', `/hosts/${id}/updates/scan`, {}], ['POST', `/hosts/${id}/updates/apply`, { confirm: true }]]) {
+    refuse(await call('aucun', m, u, b), u, `rôle inconnu : ${m} ${u}`);
+  }
+  for (const [m, u, b] of [['POST', `/hosts/${id}/updates/apply`, { confirm: true }], ['POST', `/Hosts/${id}/Updates/Scan/`, {}], ['POST', '/updates/apply', { hostIds: [id], confirm: true }], ['POST', '/Updates/Apply/', { group: 'x', confirm: true }], ['POST', `/updates/runs/${id}/cancel`, {}], ['POST', `/UPDATES/Runs/${id}/Cancel/`, {}]]) {
+    refuse(await call('viewer', m, u, b), u, `lecteur : ${m} ${u}`);
+  }
+  for (const [m, u, b] of [['PUT', '/updates/window', { window: { from: '02:00', to: '04:00' } }], ['PUT', '/Updates/Window/', { window: null }]]) {
+    for (const role of ['viewer', 'operator']) refuse(await call(role, m, u, b), u, `${role} : ${m} ${u}`);
+  }
+  assert.equal(env.corvus.ctx.updates.window(), null, 'aucune fenêtre posée par un compte trop faible');
+  assert.equal(env.corvus.ctx.updates.busy.size, 0, 'rien n\'a été lancé');
+  assert.equal(await call('admin', 'GET', `/hosts/${id}/updates`), 404);
+});

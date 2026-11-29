@@ -123,6 +123,8 @@ const STRICT_PATHS = [
   /^\/automation\/(playbooks\/[^/]+\/run|stop)\/?$/i,
   // Audit de posture (un hôte, ou tout un groupe) : connexions SSH et dizaines de commandes — même plafond strict.
   /^\/(hosts\/[^/]+\/posture\/audit|posture\/fleet\/audit)\/?$/i,
+  // Appliquer des mises à jour (un hôte, ou un groupe) : modifie les hôtes, longues connexions SSH.
+  /^\/(hosts\/[^/]+\/updates\/apply|updates\/apply)\/?$/i,
 ];
 
 /** Forme canonique du chemin avant décision : « // » repliés, comme le fait le routage. */
