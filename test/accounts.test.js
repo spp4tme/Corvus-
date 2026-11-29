@@ -238,3 +238,46 @@ describe('playbooks : routes insensibles à la casse et au « / » final (Expres
     assert.deepEqual(env.corvus.ctx.automation.secretNames(), []);
   });
 });
+
+describe('posture : routes insensibles à la casse et au « / » final (Express 5), jamais une faille d\'autorisation', () => {
+  let env; let viewer; let operator; let hostA;
+  before(async () => {
+    env = await startCorvus({ rateBackupPerMin: 1000 }); // plafond STRICT relevé (testé dans posture-routes)
+    await env.client.login();
+    hostA = env.corvus.ctx.hosts.create({ name: 'Hôte A', hostname: '127.0.0.1', port: 22, username: 'u', authType: 'password', password: 'p' });
+    const mk = async (username, role) => {
+      const u = makeUser(env.corvus, { username, password: `mot-de-passe-${username}-test`, role });
+      env.corvus.ctx.users.setGrants(u.id, [{ scope: 'host', target: hostA.id, role }]);
+      const c = new CorvusClient(env.base, { corvus: env.corvus, user: u });
+      assert.equal((await c.login()).status, 200);
+      return c;
+    };
+    viewer = await mk('lecteur-po', 'viewer');
+    operator = await mk('operateur-po', 'operator');
+  });
+  after(() => env.close());
+
+  test('une même route, toutes les graphies : le rôle exigé ne change JAMAIS', async () => {
+    const graphies = (p) => [p, p.toUpperCase(), p.replace(/\/posture/, '/Posture'), p.replace(/\/hosts\//, '/Hosts/'), `${p}/`, p.replace(/\/api\//, '/API/')];
+    // Un identifiant d'hôte en MAJUSCULES n'existe pas (404) : refusé, jamais accordé. Sinon le rôle décide (403).
+    const refused = (u, s) => (u.includes('//') || u.includes(hostA.id.toUpperCase()) ? [403, 404].includes(s) : s === 403);
+    const just = { checkId: 'fw.active', justification: 'justification suffisante pour le test' };
+    // lancer un audit : refusé au lecteur
+    for (const [m, p, b] of [['POST', `/api/hosts/${hostA.id}/posture/audit`, {}], ['POST', '/api/posture/fleet/audit', { hostIds: [hostA.id] }]]) {
+      for (const u of graphies(p)) { const r = await viewer.api(m, u, b); assert.ok(refused(u, r.status), `lecteur ${m} ${u} → ${r.status}`); }
+    }
+    // profil et exceptions : refusés à l'opérateur ET au lecteur
+    for (const [m, p, b] of [['PUT', `/api/hosts/${hostA.id}/posture/profile`, { profile: 'pi' }], ['PUT', `/api/hosts/${hostA.id}/posture/exceptions`, just], ['DELETE', `/api/hosts/${hostA.id}/posture/exceptions/fw.active`],
+      ['PUT', '/api/posture/exceptions', just], ['DELETE', '/api/posture/exceptions/fw.active']]) {
+      for (const u of graphies(p)) {
+        for (const [nom, c] of [['opérateur', operator], ['lecteur', viewer]]) {
+          const r = await c.api(m, u, m === 'DELETE' ? undefined : b);
+          assert.ok(refused(u, r.status), `${nom} ${m} ${u} → ${r.status}`);
+        }
+      }
+    }
+    assert.equal(env.corvus.ctx.posture.profileOf(hostA.id), 'server');
+    assert.equal(env.corvus.ctx.posture.exceptionsOf(hostA.id).length, 0, 'aucune exception créée par un compte trop faible');
+    assert.equal(env.corvus.ctx.posture.history(hostA.id).length, 0, 'aucun audit lancé par un lecteur');
+  });
+});

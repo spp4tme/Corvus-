@@ -35,6 +35,8 @@ import { automationRoutes } from './automation.js';
 import { RunManager } from '../lib/automation/runs.js';
 import { Scheduler } from '../lib/automation/scheduler.js';
 import { Triggers } from '../lib/automation/triggers.js';
+import { PostureService } from '../lib/posture/service.js';
+import { postureRoutes } from './posture.js';
 
 /** Services instanciés avant le montage des routes (le proxy est monté hors /api). */
 export function createServices(ctx) {
@@ -111,5 +113,7 @@ export function extraRoutes(ctx) {
   ctx.automationTriggers = new Triggers({ automation: ctx.automation, runs: ctx.automationRuns, db: ctx.db, vault: ctx.vault, journal: ctx.journal, alerts: ctx.alerts });
   ctx.alerts.onRaised = (a) => { ctx.automationTriggers.onAlert(a).catch(() => {}); };
   r.use(automationRoutes(ctx));
+  ctx.posture = new PostureService({ db: ctx.db, hosts: ctx.hosts, pool: ctx.pool, journal: ctx.journal, version: ctx.version });
+  r.use(postureRoutes(ctx));
   return r;
 }

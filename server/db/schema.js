@@ -399,4 +399,38 @@ CREATE TABLE automation_hook_replays (
 ) WITHOUT ROWID;
 `,
   },
+  {
+    version: 7,
+    name: 'posture : audits de conformité (historique borné), profil par hôte, exceptions justifiées',
+    sql: `
+-- Un audit = verdicts COURTS par contrôle (jamais de sortie brute ni de contenu de fichier) ; results est un JSON borné par le moteur.
+CREATE TABLE posture_audits (
+  id TEXT PRIMARY KEY,
+  host_id TEXT NOT NULL,
+  at INTEGER NOT NULL,
+  profile TEXT NOT NULL,
+  score INTEGER,
+  coverage INTEGER,
+  counts TEXT NOT NULL,
+  context TEXT NOT NULL,
+  results TEXT NOT NULL,
+  by_user TEXT,
+  corvus_version TEXT
+);
+CREATE INDEX posture_audits_host ON posture_audits(host_id, at DESC);
+CREATE TABLE posture_profiles (
+  host_id TEXT PRIMARY KEY,
+  profile TEXT NOT NULL
+);
+-- Exception : un contrôle écarté pour un hôte (ou '*' = tous), JUSTIFICATION obligatoire, visible dans chaque rapport.
+CREATE TABLE posture_exceptions (
+  host_id TEXT NOT NULL,
+  check_id TEXT NOT NULL,
+  justification TEXT NOT NULL,
+  by_user TEXT,
+  at INTEGER NOT NULL,
+  PRIMARY KEY (host_id, check_id)
+) WITHOUT ROWID;
+`,
+  },
 ];

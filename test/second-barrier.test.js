@@ -69,7 +69,8 @@ test('comparer : le routeur refuse de lui-même un compte sans rôle valide, var
 test('copie d\'hôte à hôte : le routeur refuse de lui-même un compte sans rôle « opérateur » (étape 4)', async () => {
   for (const [m, u, b] of [['POST', '/fs/copy', {}], ['POST', '/Fs/Copy/', {}], ['GET', '/FS/COPY', undefined], ['GET', '/fs/copy/0123456789abcdef', undefined], ['DELETE', '/Fs/copy/0123456789abcdef/', undefined]]) {
     assert.equal(await call('viewer', m, u, b), 403, `lecteur : ${m} ${u}`);
-    assert.equal(await call('aucun', m, u, b), 403, `rôle inconnu : ${m} ${u}`);
+    const st = await call('aucun', m, u, b);
+    assert.ok(st === 403 || (st === 404 && /^\/hosts\//i.test(u)), `rôle inconnu : ${m} ${u} → ${st}`); // hôte non accordé : 404 de hostBarrier, jamais 200
   }
   assert.notEqual(await call('operator', 'GET', '/fs/copy'), 403);
 });
@@ -148,4 +149,28 @@ test('playbooks, étape 6-7 : planifications, déclencheurs, webhooks et webhook
   assert.equal(env.corvus.ctx.automationTriggers.listHooks().length, 0, 'aucun webhook créé');
   assert.equal(env.corvus.ctx.automationScheduler.list().length, 0, 'aucune planification créée');
   assert.equal(env.corvus.ctx.automationTriggers.outgoing().url, null, 'aucun webhook sortant configuré');
+});
+
+test('posture : routeur monté SANS accessGuard — un compte trop faible est refusé par le routeur lui-même', async () => {
+  const id = '0123456789abcdef';
+  // Hôte non accordé : hostBarrier répond 404 AVANT le garde de rôle (jamais 200) ; sinon 403.
+  const refuse = (st, u, msg) => assert.ok(st === 403 || (st === 404 && /^\/hosts\//i.test(u)), `${msg} → ${st}`);
+  const justif = { checkId: 'fw.active', justification: 'justification suffisante pour le test' };
+  // rôle inconnu : refusé partout (garde « viewer » sur /posture, roleGuard sur chaque route d'hôte)
+  for (const [m, u, b] of [['GET', '/posture/fleet'], ['GET', '/Posture/Checks/'], ['POST', '/posture/fleet/audit', { hostIds: [id] }], ['GET', `/hosts/${id}/posture`], ['POST', `/hosts/${id}/posture/audit`, {}], ['PUT', '/posture/exceptions', justif]]) {
+    refuse(await call('aucun', m, u, b), u, `rôle inconnu : ${m} ${u}`);
+  }
+  // lecteur : lancer un audit exige « operator » ; profil et exceptions exigent « admin »
+  for (const [m, u, b] of [['POST', `/hosts/${id}/posture/audit`, {}], ['POST', `/Hosts/${id}/Posture/Audit/`, {}], ['POST', '/posture/fleet/audit', { hostIds: [id] }], ['POST', '/Posture/Fleet/Audit/', { group: 'x' }]]) {
+    refuse(await call('viewer', m, u, b), u, `lecteur : ${m} ${u}`);
+  }
+  // opérateur : profil et exceptions (d'hôte ou globales) exigent « admin »
+  for (const [m, u, b] of [['PUT', `/hosts/${id}/posture/profile`, { profile: 'pi' }], ['PUT', `/Hosts/${id}/Posture/Profile/`, { profile: 'pi' }], ['PUT', `/hosts/${id}/posture/exceptions`, justif], ['DELETE', `/hosts/${id}/posture/exceptions/fw.active`],
+    ['PUT', '/posture/exceptions', justif], ['PUT', '/Posture/Exceptions/', justif], ['DELETE', '/posture/exceptions/fw.active'], ['DELETE', '/POSTURE/EXCEPTIONS/fw.active/']]) {
+    for (const role of ['viewer', 'operator']) refuse(await call(role, m, u, b), u, `${role} : ${m} ${u}`);
+  }
+  assert.equal(env.corvus.ctx.posture.exceptionsOf(id).length, 0, 'aucune exception créée par un compte trop faible');
+  assert.equal(env.corvus.ctx.posture.profileOf(id), 'server');
+  // un administrateur dont l'hôte n'existe pas : 404, jamais 500
+  assert.equal(await call('admin', 'GET', `/hosts/${id}/posture`), 404);
 });

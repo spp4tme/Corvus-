@@ -32,6 +32,9 @@ const GLOBAL_RULES = [
   ['GET', /^\/automation\/playbooks\/[^/]+\/(versions|diff)\/?$/i, 'admin'],
   ['GET', /^\/automation\/playbooks(\/[^/]+)?\/?$/i, 'operator'],
   [ANY, /^\/automation\/(playbooks|secrets|settings|schedules|triggers|hooks|outgoing)(\/|$)/i, 'admin'],
+  // Posture (jalon 1.4) : lire = viewer ; auditer un groupe = operator (les droits SUR CHAQUE HÔTE sont revérifiés) ; exceptions globales = admin.
+  ['POST', /^\/posture\/fleet\/audit\/?$/i, 'operator'],
+  [ANY, /^\/posture\/exceptions(\/|$)/i, 'admin'],
 ];
 
 const forbidden = (msg) => new HttpError(403, 'FORBIDDEN', msg);
@@ -62,6 +65,8 @@ export function hostLevel(method, sub, body) {
   if (read && (sub === '/admin/logs' || sub === '/admin/firewall' || sub === '/admin/users' || sub === '/rewind/diff' || sub.startsWith('/rewind/version/'))) return 'operator';
   // Geler / dégeler / arrêter un processus PAR L'AGENT (root) : plus puissant que le compte SSH d'un opérateur.
   if (sub === '/xray/proc' && !read) return 'admin';
+  // Profil de posture et exceptions justifiées : administrateur de l'hôte (lancer un audit reste « operator »).
+  if ((sub === '/posture/profile' || sub === '/posture/exceptions' || sub.startsWith('/posture/exceptions/')) && !read) return 'admin';
   return read ? 'viewer' : 'operator';
 }
 
