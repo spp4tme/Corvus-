@@ -69,6 +69,8 @@ export function hostLevel(method, sub, body) {
   if (read && (sub === '/admin/logs' || sub === '/admin/firewall' || sub === '/admin/users' || sub === '/rewind/diff' || sub.startsWith('/rewind/version/'))) return 'operator';
   // Geler / dégeler / arrêter un processus PAR L'AGENT (root) : plus puissant que le compte SSH d'un opérateur.
   if (sub === '/xray/proc' && !read) return 'admin';
+  // Corrections guidées : elles modifient la configuration de l'hôte (et peuvent couper l'accès) — plan ET lancement : administrateur de l'hôte.
+  if (sub === '/posture/fix' || sub.startsWith('/posture/fix/')) return 'admin';
   // Profil de posture et exceptions justifiées : administrateur de l'hôte (lancer un audit reste « operator »).
   if ((sub === '/posture/profile' || sub === '/posture/exceptions' || sub.startsWith('/posture/exceptions/')) && !read) return 'admin';
   return read ? 'viewer' : 'operator';

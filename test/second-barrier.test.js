@@ -191,3 +191,16 @@ test('mises à jour : routeur monté SANS accessGuard — un compte trop faible 
   assert.equal(env.corvus.ctx.updates.busy.size, 0, 'rien n\'a été lancé');
   assert.equal(await call('admin', 'GET', `/hosts/${id}/updates`), 404);
 });
+
+test('corrections guidées : routeur monté SANS accessGuard — seul un administrateur passe, jamais un compte trop faible', async () => {
+  const id = '0123456789abcdef';
+  const refuse = (st, u, msg) => assert.ok(st === 403 || st === 404, `${msg} → ${st}`); // 404 : hôte non accordé (hostBarrier), jamais 200
+  for (const role of ['aucun', 'viewer', 'operator']) {
+    for (const [m, u, b] of [['GET', `/hosts/${id}/posture/fix/ssh.root-login`], ['POST', `/hosts/${id}/posture/fix/ssh.root-login`, { confirm: true, hostName: 'x' }], ['POST', `/Hosts/${id}/Posture/Fix/SSH.root-login/`, { confirm: true, hostName: 'x' }]]) {
+      refuse(await call(role, m, u, b), u, `${role} : ${m} ${u}`);
+    }
+  }
+  assert.equal(env.corvus.ctx.fixes.fixes.size, 0, 'aucune correction lancée');
+  assert.equal(env.corvus.ctx.automation.list().filter((p) => p.name.startsWith('Correction ')).length, 0, 'aucun playbook fabriqué');
+  assert.equal(await call('admin', 'GET', `/hosts/${id}/posture/fix/ssh.root-login`), 404, 'hôte inexistant : 404, jamais 500');
+});
