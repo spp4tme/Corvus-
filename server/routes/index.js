@@ -35,6 +35,12 @@ import { automationRoutes } from './automation.js';
 import { RunManager } from '../lib/automation/runs.js';
 import { Scheduler } from '../lib/automation/scheduler.js';
 import { Triggers } from '../lib/automation/triggers.js';
+import { PostureService } from '../lib/posture/service.js';
+import { postureRoutes } from './posture.js';
+import { UpdateService } from '../lib/posture/updates.js';
+import { updateRoutes } from './updates.js';
+import { FixService } from '../lib/posture/fixes.js';
+import { fixRoutes } from './fixes.js';
 
 /** Services instanciés avant le montage des routes (le proxy est monté hors /api). */
 export function createServices(ctx) {
@@ -111,5 +117,12 @@ export function extraRoutes(ctx) {
   ctx.automationTriggers = new Triggers({ automation: ctx.automation, runs: ctx.automationRuns, db: ctx.db, vault: ctx.vault, journal: ctx.journal, alerts: ctx.alerts });
   ctx.alerts.onRaised = (a) => { ctx.automationTriggers.onAlert(a).catch(() => {}); };
   r.use(automationRoutes(ctx));
+  ctx.posture = new PostureService({ db: ctx.db, hosts: ctx.hosts, pool: ctx.pool, journal: ctx.journal, version: ctx.version });
+  r.use(postureRoutes(ctx));
+  ctx.updates = new UpdateService({ db: ctx.db, hosts: ctx.hosts, pool: ctx.pool, journal: ctx.journal });
+  ctx.updates.recover();
+  r.use(updateRoutes(ctx));
+  ctx.fixes = new FixService({ automation: ctx.automation, runs: ctx.automationRuns, hosts: ctx.hosts, pool: ctx.pool, journal: ctx.journal, posture: ctx.posture });
+  r.use(fixRoutes(ctx));
   return r;
 }

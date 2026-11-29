@@ -248,6 +248,83 @@ describe('automatisation : routes', () => {
     await admin.c.api('PUT', '/api/automation/settings', { enabled: true });
   });
 
+  test('ARRÊT D\'URGENCE BORNÉ : un opérateur n\'interrompt que ses lancements et ceux dont tous les hôtes lui sont accordés ; l\'administrateur tout ; l\'automatique : administrateur seulement', async () => {
+    on();
+    const lent = (name, hostIds) => create({ name, steps: [{ run: 'sleep 6' }], targets: { hostIds } });
+    const lancer = async (c, pb) => { const r = await c.api('POST', `/api/automation/playbooks/${pb.id}/run`, {}); assert.equal(r.status, 202, JSON.stringify(r.body)); return r.body.runId; };
+    const statut = (id) => ctx.db.get('SELECT status FROM playbook_runs WHERE id = ?', id).status;
+    const fini = async (id) => { for (let i = 0; i < 100 && statut(id) === 'running'; i++) await sleep(50); };
+    const apres = async () => { await sleep(150); };
+    ctx.automationRuns.maxConcurrentRuns = 10;
+    try {
+      // EXPLOIT : « op » n'a QUE l'hôte A ; le lancement de l'administrateur sur B ne le concerne pas.
+      const surB = await lent('Urgence sur B', [hostB.id]);
+      const runB = await lancer(admin.c, surB);
+      await sleep(250);
+      const s1 = await op.c.api('POST', '/api/automation/stop', {});
+      assert.equal(s1.status, 200);
+      assert.equal(s1.body.stopped, 0, 'un opérateur ne doit pas interrompre un lancement sur un hôte qui ne lui est pas accordé');
+      await apres();
+      assert.equal(statut(runB), 'running', 'le lancement sur B tourne toujours');
+      // variantes de casse et « / » final : la même décision
+      for (const u of ['/api/Automation/Stop/', '/API/AUTOMATION/STOP', '/api/automation/stop/']) {
+        const r = await op.c.api('POST', u, {});
+        assert.equal(r.body.stopped, 0, u);
+      }
+      assert.equal(statut(runB), 'running');
+      // « op2 » a A ET B : il peut interrompre le lancement de l'administrateur sur B (tous ses hôtes lui sont accordés)
+      assert.equal((await op2.c.api('POST', '/api/automation/stop', {})).body.stopped, 1);
+      await fini(runB);
+      assert.equal(statut(runB), 'cancelled');
+
+      // un lancement sur A ET B : « op » (A seulement) ne l'interrompt pas, « op2 » oui
+      const deux = await create({ name: 'Urgence A et B', steps: [{ run: 'sleep 6' }], targets: { hostIds: [hostA.id, hostB.id] } });
+      const runAB = await lancer(admin.c, deux);
+      await sleep(250);
+      assert.equal((await op.c.api('POST', '/api/automation/stop', {})).body.stopped, 0);
+      await apres();
+      assert.equal(statut(runAB), 'running');
+      assert.equal((await op2.c.api('POST', '/api/automation/stop', {})).body.stopped, 1);
+      await fini(runAB);
+
+      // SES PROPRES lancements : toujours, même sur plusieurs hôtes dont certains ne lui sont plus accordés
+      const aSoi = await lent('Urgence perso', [hostA.id]);
+      const runOp = await lancer(op.c, aSoi);
+      await sleep(250);
+      assert.equal((await op.c.api('POST', '/api/automation/stop', {})).body.stopped, 1);
+      await fini(runOp);
+      assert.equal(statut(runOp), 'cancelled');
+
+      // LANCEMENT AUTOMATIQUE (planning, alerte, webhook) : ni « op » ni « op2 », même avec tous les droits sur ses hôtes
+      const auto = await create({ name: 'Urgence automatique', steps: [{ run: 'sleep 6' }], targets: { hostIds: [hostA.id] }, autoAutorise: true });
+      const runAuto = (await ctx.automationRuns.start({ playbookId: auto.id, trigger: 'schedule', actor: 'planning:test' })).runId;
+      await sleep(250);
+      assert.equal((await op2.c.api('POST', '/api/automation/stop', {})).body.stopped, 0, 'un lancement automatique n\'est arrêtable que par un administrateur');
+      assert.equal((await op.c.api('POST', '/api/automation/stop', {})).body.stopped, 0);
+      await apres();
+      assert.equal(statut(runAuto), 'running');
+      // l'administrateur interrompt tout (automatique compris)
+      const surB2 = await lent('Urgence sur B bis', [hostB.id]);
+      const runB2 = await lancer(op2.c, surB2);
+      await sleep(250);
+      const adm = await admin.c.api('POST', '/api/automation/stop', {});
+      assert.equal(adm.body.stopped, 2, 'l\'administrateur interrompt tout');
+      await fini(runAuto); await fini(runB2);
+      assert.equal(statut(runAuto), 'cancelled');
+      assert.equal(statut(runB2), 'cancelled');
+
+      // le journal ne dit pas combien de lancements d'autres comptes existent : il note ce qui a été interrompu
+      assert.ok(ctx.db.get("SELECT 1 AS x FROM audit WHERE event = 'stop-all'"));
+      // l'interrupteur général, lui, coupe tout (c'est un acte d'administrateur)
+      const dernier = await lancer(op.c, await lent('Urgence interrupteur', [hostA.id]));
+      await sleep(250);
+      ctx.automation.setEnabled(false, {});
+      await fini(dernier);
+      assert.equal(statut(dernier), 'cancelled');
+      ctx.automation.setEnabled(true, {});
+    } finally { ctx.automationRuns.maxConcurrentRuns = 3; ctx.automationRuns.stopAll({}); }
+  });
+
   test('SECRETS : noms seulement, valeur masquée partout, jamais dans une ligne de commande, le journal ni la base', async () => {
     on();
     const secret = 'valeur-ultra-secrete-e2e-77';

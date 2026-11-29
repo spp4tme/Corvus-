@@ -12,6 +12,7 @@ import * as v from '../lib/validate.js';
 import { HttpError } from '../lib/validate.js';
 import { roleGuard } from '../lib/access.js';
 import { Users } from '../lib/users.js';
+import { isReserved } from '../lib/automation/service.js';
 
 export function automationRoutes(ctx) {
   const r = Router();
@@ -28,6 +29,7 @@ export function automationRoutes(ctx) {
 
   /** Playbook visible par ce compte : admin, ou opérateur accordé sur TOUS les hôtes cibles. */
   const runnable = (user, def) => {
+    if (isReserved(def.name)) return user.role === 'admin'; // correction de posture : invisible pour les opérateurs
     if (user.role === 'admin') return true;
     const hosts = A.resolveTargets(def);
     return hosts.length > 0 && hosts.every((h) => Users.atLeast(ctx.users.hostRole(user, h), 'operator'));
@@ -91,8 +93,18 @@ export function automationRoutes(ctx) {
   });
   r.get('/automation/runs/:id', (req, res) => res.json({ run: runs().get(req.allowedHostIds(), pid(req)) }));
   r.post('/automation/runs/:id/cancel', operator, (req, res) => res.json(runs().cancel(pid(req), { user: req.user, ip: req.ip })));
-  // Arrêt d'urgence : stoppe tout ce qui tourne. Sans danger (il n'exécute rien) : un opérateur peut le demander.
-  r.post('/automation/stop', operator, (req, res) => res.json(runs().stopAll({ user: req.user, ip: req.ip })));
+  // Arrêt d'urgence : n'exécute rien (donc sans danger en soi) MAIS interrompre le travail d'un autre compte sur des hôtes qu'on ne voit pas n'est
+  // pas non plus anodin. L'administrateur interrompt TOUT ; un opérateur seulement (1) ses propres lancements et (2) les lancements MANUELS dont
+  // TOUS les hôtes lui sont accordés au niveau opérateur. Un lancement automatique (planning, alerte, webhook) n'est arrêtable que par un
+  // administrateur ou par l'interrupteur général.
+  r.post('/automation/stop', operator, (req, res) => {
+    const isAdmin = req.user.role === 'admin';
+    const allowed = isAdmin ? null : (a) => a.trigger === 'manual' && (a.userId === req.user.id || a.hostIds.every((id) => {
+      const h = ctx.hosts.find(id);
+      return !!h && Users.atLeast(ctx.users.hostRole(req.user, h), 'operator');
+    }));
+    res.json(runs().stopAll({ user: req.user, ip: req.ip, allowed }));
+  });
 
   // Planifications (administrateur) : cron + fuseau EXPLICITE ; jamais pour un playbook non autoAutorise ni « danger ».
   const S = () => ctx.automationScheduler;

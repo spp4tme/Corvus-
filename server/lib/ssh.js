@@ -98,7 +98,7 @@ export function connect(cfg, { knownHosts, readyTimeout }) {
   });
 }
 
-function runExec(client, command, { timeoutMs = 30_000, maxBytes = 8 * 1024 * 1024, stdin, pty, signal: abortSignal } = {}) {
+function runExec(client, command, { timeoutMs = 30_000, maxBytes = 8 * 1024 * 1024, stdin, pty, signal: abortSignal, onData } = {}) {
   return new Promise((resolve, reject) => {
     if (abortSignal?.aborted) return reject(new HttpError(499, 'EXEC_ABORTED', 'Commande annulée'));
     client.exec(command, pty ? { pty } : {}, (err, stream) => {
@@ -136,7 +136,9 @@ function runExec(client, command, { timeoutMs = 30_000, maxBytes = 8 * 1024 * 10
         size += chunk.length;
         arr.push(chunk);
       };
-      stream.on('data', push(out));
+      // Diffusion en direct (mises à jour) : le rappel ne doit jamais faire échouer la commande.
+      const pushOut = push(out);
+      stream.on('data', (chunk) => { pushOut(chunk); if (onData) { try { onData(chunk); } catch { /* ignoré */ } } });
       stream.stderr.on('data', push(errOut));
       stream.on('exit', (c, s) => { code = c; signal = s; });
       stream.on('close', (c) => {

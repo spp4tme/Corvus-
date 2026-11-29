@@ -25,6 +25,10 @@ export function asHttp(err) {
   return err;
 }
 
+/** Préfixe RÉSERVÉ aux playbooks de correction de posture (audit 1.4) : fabriqués et lancés par Corvus seul, jamais par la route générique. */
+export const RESERVED_PREFIX = 'Posture-fix ';
+export const isReserved = (name) => typeof name === 'string' && name.startsWith(RESERVED_PREFIX);
+
 export class AutomationService {
   constructor({ db, hosts, vault, journal, agents = null, alerts = null }) {
     Object.assign(this, { db, hosts, vault, journal, agents, alerts });
@@ -133,9 +137,10 @@ export class AutomationService {
     };
   }
 
-  create(input, { user, ip } = {}) {
+  create(input, { user, ip, internal = false } = {}) {
     let v;
     try { v = validatePlaybook(input); } catch (err) { throw asHttp(err); }
+    if (isReserved(v.name) && !internal) throw new HttpError(400, 'RESERVED_NAME', `Le nom « ${RESERVED_PREFIX.trim()} … » est réservé aux corrections de posture fabriquées par Corvus`);
     this.#checkHostsExist(v.definition);
     this.assertTargetsUsable(v.definition);
     if (this.db.get('SELECT COUNT(*) AS n FROM playbooks').n >= MAX_PLAYBOOKS) throw new HttpError(409, 'LIMIT', `Trop de playbooks (maximum ${MAX_PLAYBOOKS})`);
@@ -152,11 +157,12 @@ export class AutomationService {
     return this.get(id);
   }
 
-  update(id, input, { user, ip } = {}) {
+  update(id, input, { user, ip, internal = false } = {}) {
     const cur = this.db.get('SELECT * FROM playbooks WHERE id = ?', id);
     if (!cur) throw new HttpError(404, 'NOT_FOUND', 'Playbook introuvable');
     let v;
     try { v = validatePlaybook(input); } catch (err) { throw asHttp(err); }
+    if ((isReserved(v.name) || isReserved(cur.name)) && !internal) throw new HttpError(409, 'RESERVED_NAME', 'Ce playbook est une correction de posture fabriquée par Corvus : il ne se modifie pas à la main');
     this.#checkHostsExist(v.definition);
     this.assertTargetsUsable(v.definition);
     if (this.#nameTaken(v.name, id)) throw new HttpError(409, 'CONFLICT', 'Un playbook porte déjà ce nom');

@@ -29,6 +29,7 @@ use buffer::Buffer;
 use ed25519_dalek::SigningKey;
 use identity::{websocket_url, Identity};
 use rand::rngs::OsRng;
+use rand::RngCore;
 use serde_json::{json, Value};
 use std::{collections::{HashSet, VecDeque}, env, path::PathBuf, process, sync::atomic::{AtomicBool, Ordering}, thread, time::{Duration, Instant}};
 use tungstenite::{stream::MaybeTlsStream, Message, WebSocket};
@@ -292,7 +293,10 @@ fn enroll(args: &[String]) -> Result<(), String> {
     websocket_url(&server)?; // valide l'adresse avant d'aller plus loin
 
     // La clé privée est créée ICI et n'est jamais envoyée : seule la clé publique part.
-    let key = SigningKey::generate(&mut OsRng);
+    // ed25519-dalek 3 utilise une autre version de rand_core : on tire la graine nous-mêmes depuis le générateur du système (OsRng).
+    let mut seed = [0u8; 32];
+    OsRng.fill_bytes(&mut seed);
+    let key = SigningKey::from_bytes(&seed);
     let hostname = platform::hostname();
     let resp: Value = ureq::post(&format!("{}/api/agent/enroll", server.trim_end_matches('/')))
         .send_json(json!({

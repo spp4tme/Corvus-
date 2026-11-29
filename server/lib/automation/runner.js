@@ -74,8 +74,6 @@ export async function runPlaybook({ def, values, hosts, exec, agentCall, secrets
   let reason = null;
   const onExternal = () => { reason ??= 'cancelled'; ctl.abort(); };
   if (signal) { if (signal.aborted) onExternal(); else signal.addEventListener('abort', onExternal, { once: true }); }
-  const runTimer = setTimeout(() => { reason ??= 'timeout'; ctl.abort(); }, lim.runTimeoutMs);
-  runTimer.unref?.();
 
   const result = { status: 'succeeded', hosts: [] };
   const emit = (ev) => { try { onEvent(ev); } catch { /* un observateur défaillant ne casse jamais l'exécution */ } };
@@ -147,6 +145,10 @@ export async function runPlaybook({ def, values, hosts, exec, agentCall, secrets
     return rec;
   }
 
+  // Délai total du lancement. PAS d'`unref` : un minuteur « unref » laisse Node vider sa boucle d'événements pendant un `await` qui n'attend
+  // que lui, et le lanceur de tests annule alors les tests en silence (« Promise resolution is still pending… »). Il est créé juste avant le
+  // try/finally qui le nettoie : il ne peut donc jamais survivre au lancement (ni retenir le processus pendant une heure).
+  const runTimer = setTimeout(() => { reason ??= 'timeout'; ctl.abort(); }, lim.runTimeoutMs);
   try {
     if (def.strategy.hosts === 'parallel') {
       const hostSem = new Semaphore(def.strategy.maxParallel);

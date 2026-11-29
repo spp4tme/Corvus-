@@ -174,6 +174,35 @@ describe('exécuteur pur', () => {
     assert.equal(r.hosts[0].steps[0].status, 'timeout');
   });
 
+  test('le minuteur du délai total GARDE la boucle d\'événements en vie (pas d\'unref) et il est nettoyé en fin de lancement', async () => {
+    // Un minuteur « unref » laisse Node vider la boucle pendant un await sans autre ressource : il annule alors les tests en silence
+    // (« Promise resolution is still pending… »). Propriété vérifiée directement, sans dépendre de l'environnement.
+    const realSet = globalThis.setTimeout;
+    const realClear = globalThis.clearTimeout;
+    const made = [];
+    const cleared = new Set();
+    const espion = () => {
+      globalThis.setTimeout = (...a) => { const t = realSet(...a); made.push({ t, ms: a[1] }); return t; };
+      globalThis.clearTimeout = (t) => { cleared.add(t); return realClear(t); };
+    };
+    const rendre = () => { globalThis.setTimeout = realSet; globalThis.clearTimeout = realClear; };
+    espion();
+    let pendant;
+    try {
+      await runPlaybook({ def: make([{ run: 'x' }]), values: {}, hosts: [H(1)], limits: { runTimeoutMs: 123_456 }, exec: async () => { pendant = made.find((m) => m.ms === 123_456)?.t; return ok(); } });
+    } finally { rendre(); }
+    assert.ok(pendant, 'le minuteur du délai total a été créé');
+    assert.equal(pendant.hasRef(), true, 'minuteur « unref » : la boucle d\'événements peut se vider et Node annule les tests');
+    assert.equal(cleared.has(pendant), true, 'minuteur nettoyé en fin de lancement (sinon il retiendrait le processus 1 h)');
+    // même nettoyage quand le lancement est annulé avant de partir
+    const ac = new AbortController(); ac.abort();
+    made.length = 0; cleared.clear();
+    espion();
+    try { await runPlaybook({ def: make([{ run: 'x' }]), values: {}, hosts: [H(1)], limits: { runTimeoutMs: 654_321 }, exec: async () => ok(), signal: ac.signal }); } finally { rendre(); }
+    const t2 = made.find((m) => m.ms === 654_321)?.t;
+    assert.ok(t2 && cleared.has(t2), 'nettoyé aussi après une annulation');
+  });
+
   test('un observateur d\'événements qui plante ne casse rien', async () => {
     const r = await runPlaybook({ def: make([{ run: 'x' }]), values: {}, hosts: [H(1)], exec: async () => ok(), onEvent: () => { throw new Error('boum'); } });
     assert.equal(r.status, 'succeeded');

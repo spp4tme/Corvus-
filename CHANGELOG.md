@@ -6,7 +6,28 @@ Publier une version : mettre à jour ce fichier, `package.json` et `agent/Cargo.
 
 ## [Non publié]
 
+## [1.4.0] - 2026-11-29
+
+**Audit de conformité et gestion des correctifs.** Chaque hôte Linux reçoit un **score de posture** (SSH, comptes, sudo, pare-feu, services, permissions, mises à jour, horloge, journalisation, noyau) avec des corrections proposées, et Corvus
+liste et **applique** les mises à jour après confirmation. Les contrôles sont **inspirés de bonnes pratiques** : ils ne reprennent aucun benchmark (CIS, STIG…) et n'attestent la conformité à aucun. Audit : `docs/audit-1.4.0.md`.
+
+### Ajouté
+- **Audit de posture, en lecture seule par construction** : un contrôle est une liste d'arguments (jamais un texte shell), mise entre quotes par Corvus et validée contre une **liste blanche fermée** au chargement et à chaque exécution.
+  29 contrôles Linux ; un seul aller-retour SSH par hôte ; les empreintes de mots de passe ne quittent jamais l'hôte ; rien de brut n'est conservé.
+- **Verdicts distincts** : conforme, non conforme, **non vérifiable** (sans `sudo -n`, outil absent, sortie illisible), **non applicable** (hors profil, Windows, « agent seul »), **exception justifiée**. Les trois derniers ne pénalisent pas le score
+  mais sont comptés et montrés ; une **couverture** accompagne le score ; rien de mesurable = pas de score.
+- **Historique, différences entre audits, comparaison du parc** (les hôtes non auditables sont exclus de la moyenne), **trois profils** (poste de travail, serveur, Raspberry Pi), **exceptions justifiées** (justification obligatoire et journalisée, visible dans les rapports).
+- **Mises à jour des hôtes** : gestionnaire détecté (apt, dnf/yum, apk, pacman, zypper), mises à jour en attente, correctifs de sécurité, redémarrage nécessaire, dernière mise à jour ; **application confirmée**, sur un hôte ou un groupe (tous les hôtes accordés),
+  fenêtre de maintenance facultative, sortie en direct, annulation sûre **entre deux transactions**, un verrou par hôte, **jamais de redémarrage automatique**, verrous dpkg/rpm expliqués et jamais forcés.
+- **Corrections guidées** par le moteur des playbooks : confirmation renforcée (nom de l'hôte retapé), **filet de retour arrière posé sur l'hôte avant le changement** (sauvegarde + minuterie détachée), vérification de l'accès par une **nouvelle connexion** ;
+  jamais automatiques.
+- **Rapports** HTML autonomes et imprimables (aucun script, aucune ressource externe, CSP stricte, contenu d'hôte échappé, sans secret ni adresse) et JSON, par hôte et pour le parc.
+- **Écran « Conformité »** (parc, hôte, filtre de gravité, historique, corrections, exceptions, mises à jour) ; hôtes Windows et « agent seul » grisés avec leur raison.
+- Nouvelle option de `pool.exec` : `onData`, pour la diffusion en direct de la sortie.
+
 ### Sécurité
+- **(Haute, audit 1.4) Les playbooks de correction étaient des playbooks ordinaires** : un opérateur accordé sur l'hôte pouvait les lancer par la route générique, sans le nom d'hôte retapé, sans l'exigence « administrateur de l'hôte » et sans la vérification
+  de l'accès, avec un paramètre libre servant dans des chemins de fichiers. Ils sont maintenant **réservés** (préfixe « Posture-fix »), refusés par la route générique, invisibles des opérateurs, non modifiables à la main ; les scripts valident leur identifiant.
 - **Un démon système critique n'est plus jamais gelé automatiquement, même si l'agent le désigne.** Lors d'un essai réel (25/11), un ancien
   agent avait désigné PostgreSQL comme « écrivain principal » d'une attaque simulée : le gel automatique l'a figé. L'attribution avait été
   corrigée côté agent (`96034f4`), mais rien d'autre ne protégeait la base. Deux barrières de plus :
@@ -15,9 +36,17 @@ Publier une version : mettre à jour ce fichier, `package.json` et `agent/Cargo.
   - **agent** : `proc.freeze` refuse un démon critique (« Arrêter » reste possible).
 - **Démon critique = nom connu ET binaire dans `/usr`, `/bin`, `/sbin` ou `/lib`** (côté serveur et agent, y compris pour désigner
   l'écrivain). Avant, le nom seul suffisait : un rançongiciel nommé `postgres` lancé depuis `/tmp` n'était jamais désigné ni gelé.
+- **L'arrêt d'urgence d'un opérateur est borné à ses lancements** et à ceux dont tous les hôtes lui sont accordés (avant : il pouvait interrompre n'importe quel lancement).
+
+### Corrigé
+- **Agent : `ed25519-dalek` 2 → 3** (donc `curve25519-dalek` 4.1.3 → 5.1.0) pour l'avis RUSTSEC-2026-0620 (bogue d'arithmétique du backend AVX-512), publié le jour de la release et qui rendait la CI rouge. Aucun changement de protocole (signatures Ed25519
+  standard) ; la graine de la clé de l'agent est tirée de `OsRng`. Dépendance changée sans nouvelle dépendance ajoutée.
+- **Des tests pouvaient être annulés en silence** (minuterie du délai total de l'exécuteur de playbooks laissant Node terminer) : le minuteur garde maintenant la boucle d'événements, et `npm test` échoue si « cancelled » n'est pas 0.
 
 ### Pas fait / limites
-- Testé par la suite automatique (agent simulé côté serveur, tests unitaires Rust) ; **pas encore observé sur une machine réelle**.
+- **Aucune vraie machine Debian, Fedora, Alpine, Arch ou SUSE n'a été testée** : les sorties des contrôles et des gestionnaires de paquets sont simulées d'après la documentation. Le retour arrière n'a été éprouvé qu'avec un hôte simulé (faux sshd, vrai bash), pas sur un vrai `sshd`.
+- **Instantané avant mise à jour (Proxmox, Rembobiner) : non intégré**, l'option est refusée.
+- Contrôles « non vérifiables » sans `sudo -n` ; `sudoers.d/` non lu ; redémarrage nécessaire non détecté hors apt et dnf ; sécurité seulement impossible avec apt, yum, apk, pacman.
 
 ## [1.3.1] - 2026-11-28
 
