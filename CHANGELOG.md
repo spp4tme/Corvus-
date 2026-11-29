@@ -39,6 +39,8 @@ liste et **applique** les mises à jour après confirmation. Les contrôles sont
 - **L'arrêt d'urgence d'un opérateur est borné à ses lancements** et à ceux dont tous les hôtes lui sont accordés (avant : il pouvait interrompre n'importe quel lancement).
 
 ### Corrigé
+- **Agent : `ed25519-dalek` 2 → 3** (donc `curve25519-dalek` 4.1.3 → 5.1.0) pour l'avis RUSTSEC-2026-0620 (bogue d'arithmétique du backend AVX-512), publié le jour de la release et qui rendait la CI rouge. Aucun changement de protocole (signatures Ed25519
+  standard) ; la graine de la clé de l'agent est tirée de `OsRng`. Dépendance changée sans nouvelle dépendance ajoutée.
 - **Des tests pouvaient être annulés en silence** (minuterie du délai total de l'exécuteur de playbooks laissant Node terminer) : le minuteur garde maintenant la boucle d'événements, et `npm test` échoue si « cancelled » n'est pas 0.
 
 ### Pas fait / limites
