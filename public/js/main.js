@@ -18,6 +18,7 @@ const ROUTES = {
   admin: { title: 'Admin', icon: 'settings', load: () => import('./views/admin.js'), secondary: true },
   agents: { title: 'Agents', icon: 'server', load: () => import('./views/agents.js'), secondary: true },
   playbooks: { title: 'Playbooks', icon: 'play', load: () => import('./views/playbooks.js'), secondary: true },
+  posture: { title: 'Conformité', icon: 'shield', load: () => import('./views/posture.js'), secondary: true },
   rewind: { title: 'Rembobiner', icon: 'history', load: () => import('./views/rewind.js'), secondary: true },
   xray: { title: 'Radiographie', icon: 'activity', load: () => import('./views/xray.js'), secondary: true },
   recordings: { title: 'Enregistrements', short: 'Replays', icon: 'history', load: () => import('./views/recordings.js'), secondary: true },
@@ -27,7 +28,7 @@ const ROUTES = {
   more: { title: 'Plus', icon: 'more', load: () => import('./views/more.js'), mobileOnly: true },
 };
 // Les entrées « secondary » n'apparaissent que sur grand écran (barre latérale) ; sur mobile elles sont dans « Plus » (more.js : à tenir à jour avec cette liste).
-const NAV = ['hosts', 'terminal', 'claude', 'files', 'git', 'monitor', 'commands', 'playbooks', 'compare', 'agents', 'rewind', 'xray', 'admin', 'journal', 'recordings', 'proxy', 'settings', 'more'];
+const NAV = ['hosts', 'terminal', 'claude', 'files', 'git', 'monitor', 'commands', 'playbooks', 'posture', 'compare', 'agents', 'rewind', 'xray', 'admin', 'journal', 'recordings', 'proxy', 'settings', 'more'];
 
 const root = document.getElementById('root');
 let shell = null;
