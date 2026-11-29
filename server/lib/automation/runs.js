@@ -124,7 +124,7 @@ export class RunManager extends EventEmitter {
     this.journal.add({ type: 'automation', event: 'run-start', user: user || undefined, ip, ok: true, detail: `${def.name} v${def.version} (${trigger}${user ? '' : `, ${who}`}) sur ${hosts.length} hôte(s)` });
     const ac = new AbortController();
     const hostIds = hosts.map((h) => h.id);
-    this.active.set(runId, { ac, playbookId: def.id, userId: user?.id ?? null, startedAt: t, hostIds, name: def.name });
+    this.active.set(runId, { ac, playbookId: def.id, userId: user?.id ?? null, startedAt: t, hostIds, name: def.name, trigger });
     this.emit('event', { type: 'run-start', runId, playbookId: def.id, name: def.name, hostIds });
     // Exécution détachée : la requête répond tout de suite (202) ; le suivi se fait par l'historique et le WebSocket.
     this.#execute({ runId, def, hosts, vals, secrets, ac, user, ip, who, trigger }).catch((err) => {
@@ -235,11 +235,18 @@ export class RunManager extends EventEmitter {
     return { runId, cancelling: true };
   }
 
-  /** Arrêt d'urgence : tout ce qui tourne reçoit l'ordre de s'arrêter. N'importe quel opérateur peut le demander (c'est sûr). */
-  stopAll({ user, ip, reason = 'arrêt d\'urgence' } = {}) {
+  /**
+   * Arrêt d'urgence. Sans `allowed`, TOUT ce qui tourne est interrompu (administrateur, interrupteur général). Avec `allowed(entrée)`, seuls les
+   * lancements que le demandeur a le droit d'interrompre le sont : le nombre rendu ne compte QUE ceux-là (il ne révèle rien du reste).
+   */
+  stopAll({ user, ip, reason = 'arrêt d\'urgence', allowed = null } = {}) {
     let n = 0;
-    for (const a of this.active.values()) { a.ac.abort(); n += 1; }
-    this.journal.add({ type: 'automation', event: 'stop-all', user: user || undefined, ip, ok: true, detail: `${reason} : ${n} lancement(s) interrompu(s)` });
+    for (const a of this.active.values()) {
+      if (allowed && !allowed(a)) continue;
+      a.ac.abort();
+      n += 1;
+    }
+    this.journal.add({ type: 'automation', event: 'stop-all', user: user || undefined, ip, ok: true, detail: `${reason} : ${n} lancement(s) interrompu(s)${allowed ? ' (périmètre limité à ses droits)' : ''}` });
     return { stopped: n };
   }
 
