@@ -24,11 +24,19 @@ export function freshCode(corvus, user) {
   return totp.codeAt(user.secret, totp.stepAt());
 }
 
+// Ports que `fetch` (undici) REFUSE de contacter (« bad port »). Un port éphémère qui tombe dessus ferait annuler tout un fichier de tests : on en tire un autre.
+const FETCH_BLOCKED = new Set([1, 7, 9, 11, 13, 15, 17, 19, 20, 21, 22, 23, 25, 37, 42, 43, 53, 69, 77, 79, 87, 95, 101, 102, 103, 104, 109, 110, 111, 113, 115, 117, 119, 123, 135, 137, 139, 143, 161, 179, 389, 427, 465, 512, 513, 514, 515, 526, 530, 531, 532, 540, 548, 554, 556, 563, 587, 601, 636, 989, 990, 993, 995, 1719, 1720, 1723, 2049, 3659, 4045, 5060, 5061, 6000, 6566, 6665, 6666, 6667, 6668, 6669, 6679, 6697, 10080]);
+
 export async function startCorvus(overrides = {}, { setup = true } = {}) {
-  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'corvus-data-'));
-  // Tâches de fond coupées par défaut (activées par les tests qui les vérifient).
-  const corvus = createCorvus({ dataDir, logLevel: 'warn', port: 0, bind: '127.0.0.1', hostProbeSec: 0, metricsIntervalSec: 0, ...overrides });
-  const addr = await corvus.listen(0, '127.0.0.1');
+  let dataDir; let corvus; let addr;
+  for (let essai = 0; essai < 20; essai += 1) {
+    dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'corvus-data-'));
+    // Tâches de fond coupées par défaut (activées par les tests qui les vérifient).
+    corvus = createCorvus({ dataDir, logLevel: 'warn', port: 0, bind: '127.0.0.1', hostProbeSec: 0, metricsIntervalSec: 0, ...overrides });
+    addr = await corvus.listen(0, '127.0.0.1');
+    if (!FETCH_BLOCKED.has(addr.port)) break;
+    await corvus.close();
+  }
   const base = `http://127.0.0.1:${addr.port}`;
   const admin = setup ? makeUser(corvus, { ...ADMIN, role: 'admin' }) : null;
   // `token` : jeton d'API personnel de l'admin (Bearer), comme l'ancien token unique.
