@@ -45,6 +45,28 @@ export class Alerts {
     this.journal?.add({ type: 'alert', event: 'ack', detail: `alerte ${id} acquittée (${String(row.kind).slice(0, 60)})` });
   }
 
+  /**
+   * Acquitte d'un coup toutes les alertes ouvertes VISIBLES par le compte (`hostIds`, null = tous), au plus `max`.
+   * Une seule entrée de journal, avec le décompte par type. Retourne le nombre d'alertes acquittées.
+   */
+  ackAll(user, hostIds = null, { ip, max = 5000 } = {}) {
+    const visible = hostIds ? ' AND (host_id IS NULL OR host_id IN (SELECT value FROM json_each(?)))' : '';
+    const params = hostIds ? [JSON.stringify(hostIds)] : [];
+    let rows;
+    this.db.tx(() => {
+      rows = this.db.all(`SELECT id, kind FROM alerts WHERE ack_at IS NULL${visible} ORDER BY id LIMIT ?`, ...params, max);
+      const now = Date.now();
+      for (const r of rows) this.db.run('UPDATE alerts SET ack_at = ?, ack_by = ? WHERE id = ? AND ack_at IS NULL', now, user?.username ?? null, r.id);
+    });
+    if (rows.length) {
+      const byKind = new Map();
+      for (const r of rows) byKind.set(r.kind, (byKind.get(r.kind) || 0) + 1);
+      const summary = [...byKind].sort((a, b) => b[1] - a[1]).slice(0, 10).map(([k, n]) => `${String(k).slice(0, 40)} ×${n}`).join(', ');
+      this.journal?.add({ type: 'alert', event: 'ack-all', ip, detail: `${rows.length} alerte(s) acquittée(s) en bloc : ${summary}` });
+    }
+    return rows.length;
+  }
+
   /** Alerte non acquittée ? (pour décider des boutons d'une notification) */
   open(id) {
     const r = this.db.get('SELECT id, host_id, severity FROM alerts WHERE id = ? AND ack_at IS NULL', id);

@@ -174,3 +174,60 @@ describe('API : boutons calculés par compte, droits, journal', () => {
     assert.match(src, /'Content-Length': '0'/, 'la requête de push est vide (Content-Length: 0)');
   });
 });
+
+describe('Tout acquitter', () => {
+  let env; let admin; const ids = {};
+  const asUser = async (u) => { const c = new CorvusClient(env.base, { corvus: env.corvus, user: u }); assert.equal((await c.login()).status, 200); return c; };
+  before(async () => {
+    env = await startCorvus();
+    admin = env.client; await admin.login();
+    for (const n of ['maison', 'labo']) ids[n] = (await admin.api('POST', '/api/hosts', { name: n, hostname: `${n}.example`, username: 'pi', password: 'x' })).body.host.id;
+  });
+  after(() => env.close());
+
+  test('confirmation exigée côté serveur ; lecteur refusé ; sans en-tête anti-CSRF refusé', async () => {
+    const { alerts, db } = env.corvus.ctx;
+    alerts.raise({ kind: 'host-down', severity: 'warn', message: 'labo injoignable', hostId: ids.labo });
+    for (const body of [{}, { confirm: 'true' }, { confirm: 1 }, { confirm: false }]) {
+      assert.equal((await admin.api('POST', '/api/alerts/ack-all', body)).status, 400, JSON.stringify(body));
+    }
+    assert.equal((await admin.api('POST', '/api/alerts/ack-all', { confirm: true }, { csrf: false })).status, 403);
+    const ro = makeUser(env.corvus, { username: 'lecteur-tout', password: 'mot-de-passe-lecteur', role: 'viewer' });
+    const cro = await asUser(ro);
+    assert.equal((await cro.api('POST', '/api/alerts/ack-all', { confirm: true })).status, 403);
+    assert.equal(db.get('SELECT COUNT(*) AS n FROM alerts WHERE ack_at IS NULL').n, 1, 'rien n\'a été acquitté');
+  });
+
+  test('un opérateur restreint n\'acquitte que les alertes qu\'il voit ; une seule entrée de journal', async () => {
+    const { alerts, users, db } = env.corvus.ctx;
+    for (let i = 0; i < 3; i++) db.run("INSERT INTO alerts (ts, host_id, kind, severity, message) VALUES (?, ?, 'agent.offline', 'warn', 'm')", Date.now(), ids.maison);
+    alerts.raise({ kind: 'disk-space', severity: 'warn', message: 'disque du serveur' }); // sans hôte : visible de tous
+    const op = makeUser(env.corvus, { username: 'ops-tout', password: 'mot-de-passe-operateur', role: 'operator' });
+    users.setGrants(op.id, [{ scope: 'host', target: ids.maison, role: 'operator' }]);
+    const cop = await asUser(op);
+    const r = await cop.api('POST', '/api/Alerts/Ack-All/', { confirm: true });
+    assert.equal(r.status, 200);
+    assert.equal(r.body.count, 4);
+    const restantes = db.all('SELECT host_id FROM alerts WHERE ack_at IS NULL');
+    assert.deepEqual(restantes.map((x) => x.host_id), [ids.labo], 'l\'alerte de labo (non accordé) reste ouverte');
+    assert.equal(db.get("SELECT COUNT(*) AS n FROM alerts WHERE ack_by = 'ops-tout'").n, 4);
+    const j = (await admin.api('GET', '/api/journal?type=alert')).body.entries.filter((e) => e.event === 'ack-all');
+    assert.equal(j.length, 1);
+    assert.equal(j[0].user, 'ops-tout');
+    assert.match(j[0].detail, /^4 alerte\(s\) acquittée\(s\) en bloc : agent\.offline ×3, disk-space ×1$/);
+    // Rien à acquitter : 0, et aucune entrée de journal vide
+    assert.equal((await cop.api('POST', '/api/alerts/ack-all', { confirm: true })).body.count, 0);
+    assert.equal((await admin.api('GET', '/api/journal?type=alert')).body.entries.filter((e) => e.event === 'ack-all').length, 1);
+    // L'administrateur voit tout : l'alerte de labo est acquittée ; rien n'est supprimé
+    assert.equal((await admin.api('POST', '/api/alerts/ack-all', { confirm: true })).body.count, 1);
+    assert.equal(db.get('SELECT COUNT(*) AS n FROM alerts').n, 5, 'acquitter ne supprime aucune alerte');
+    assert.equal(env.corvus.ctx.journal.verify().ok, true);
+  });
+
+  test('borné : au plus `max` alertes par appel', () => {
+    const { alerts, db } = env.corvus.ctx;
+    for (let i = 0; i < 5; i++) db.run("INSERT INTO alerts (ts, kind, severity, message) VALUES (?, 'x', 'warn', 'm')", Date.now());
+    assert.equal(alerts.ackAll({ username: 'admin' }, null, { max: 3 }), 3);
+    assert.equal(db.get('SELECT COUNT(*) AS n FROM alerts WHERE ack_at IS NULL').n, 2);
+  });
+});

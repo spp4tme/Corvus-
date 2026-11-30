@@ -56,6 +56,14 @@ export function systemRoutes(ctx) {
     res.json({ alerts: alerts.list({ open, hostIds: req.allowedHostIds?.() }) });
   });
 
+  // Tout acquitter : fait taire d'un coup toutes les alertes visibles par le compte, donc confirmation explicite côté serveur.
+  r.post('/alerts/ack-all', (req, res) => {
+    ctx.requireRole(req, 'operator');
+    if (req.body?.confirm !== true) throw new v.HttpError(400, 'CONFIRM_REQUIRED', 'Confirmation explicite requise (confirm: true)');
+    const count = alerts.ackAll(req.user, req.allowedHostIds?.() || null, { ip: req.ip });
+    res.json({ ok: true, count });
+  });
+
   r.post('/alerts/:id/ack', (req, res) => {
     ctx.requireRole(req, 'operator');
     // Un opérateur n'acquitte pas (ne fait pas taire) l'alerte d'un hôte qui ne lui est pas accordé.

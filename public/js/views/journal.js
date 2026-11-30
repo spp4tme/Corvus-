@@ -1,8 +1,9 @@
 // Vue Journal : historique local des connexions (terminal, SFTP, git…).
-import { get, del } from '../api.js';
+import { get, post } from '../api.js';
 import { h, replace, formatDate } from '../ui/dom.js';
 import { icon } from '../ui/icons.js';
-import { button, busy, segmented, loadingState, emptyState, errorState, toastError, badge } from '../ui/components.js';
+import { button, busy, segmented, loadingState, emptyState, errorState, toast, toastError, badge, confirmDialog } from '../ui/components.js';
+import { state } from '../state.js';
 
 const TYPES = [
   { value: '', label: 'Tout' }, { value: 'terminal', label: 'Terminal' }, { value: 'sftp', label: 'Fichiers' },
@@ -15,6 +16,7 @@ export default {
     let type = '';
     const list = h('div');
     const verifyOut = h('div');
+    const alertsBar = h('div', { hidden: true });
     const verifyBtn = button({ label: "Vérifier l'intégrité", icon: 'shield', onClick: () => verify() });
     el.append(
       h('div', { class: 'toolbar' },
@@ -22,8 +24,35 @@ export default {
         h('span', { class: 'grow' }),
         button({ label: 'Rafraîchir', icon: 'refresh', iconOnly: true, onClick: () => load() }),
         verifyBtn),
+      alertsBar,
       verifyOut,
       list);
+
+    // Alertes ouvertes (celles de la bannière « ⚠ N alertes ») : un opérateur peut toutes les acquitter.
+    // Acquitter ne supprime rien : les alertes et leurs entrées de journal restent.
+    async function loadAlerts() {
+      if (!state.me || state.me.role === 'viewer') return;
+      try {
+        const { alerts } = await get('/api/alerts?open=true');
+        alertsBar.hidden = !alerts.length;
+        if (!alerts.length) return replace(alertsBar);
+        const n = alerts.length >= 100 ? '100+' : String(alerts.length);
+        const ackBtn = button({ label: 'Tout acquitter', icon: 'check', onClick: () => ackAll(n) });
+        replace(alertsBar, h('div', { class: 'toolbar' },
+          h('span', { class: 'grow' }, `${n} alerte${alerts.length > 1 ? 's' : ''} non acquittée${alerts.length > 1 ? 's' : ''}`), ackBtn));
+      } catch { alertsBar.hidden = true; }
+    }
+
+    async function ackAll(n) {
+      const ok = await confirmDialog({ title: 'Tout acquitter ?', message: `${n} alerte(s) seront marquées comme vues. Elles restent dans l'historique et le journal ; une alerte qui persiste sera de nouveau levée plus tard.`, confirmLabel: 'Tout acquitter' });
+      if (!ok) return;
+      try {
+        const r = await post('/api/alerts/ack-all', { confirm: true });
+        toast(`${r.count} alerte(s) acquittée(s)`);
+        loadAlerts();
+        load();
+      } catch (err) { toastError(err); }
+    }
 
     async function load() {
       replace(list, loadingState());
@@ -53,5 +82,6 @@ export default {
       } catch (err) { toastError(err); }
     }
     load();
+    loadAlerts();
   },
 };

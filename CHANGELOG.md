@@ -6,6 +6,14 @@ Publier une version : mettre à jour ce fichier, `package.json` et `agent/Cargo.
 
 ## [Non publié]
 
+### Ajouté
+- **« Tout acquitter »** dans la vue Journal : les alertes ouvertes (celles de la bannière « ⚠ N alertes ») s'acquittent d'un coup, après confirmation (`POST /api/alerts/ack-all`, `confirm: true` exigé côté serveur, rôle « operator »).
+  Un compte restreint n'acquitte que les alertes de ses hôtes ; au plus 5 000 par appel ; une seule entrée de journal avec le décompte par type. Rien n'est supprimé.
+
+### Corrigé
+- **Supprimer un hôte laissait son agent enrôlé** : orphelin, il continuait de s'authentifier et levait une alerte « Agent de un hôte hors ligne » toutes les heures. L'agent est désormais révoqué avec l'hôte ;
+  un agent déjà orphelin est refusé (journalisé une fois par démarrage) et n'alerte plus. Pour un agent orphelin existant : le révoquer dans la page Agents.
+
 ## [1.4.1] - 2026-11-30
 
 Même contenu que 1.4.0 ; ne corrige que la publication. L'étiquette `v1.4.0` n'a donné **aucune release GitHub** : le job macOS (expérimental) n'a jamais obtenu de runner et a été **annulé**, et `publier`

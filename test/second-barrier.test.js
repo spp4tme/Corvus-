@@ -40,7 +40,7 @@ test('lecteur : toutes les routes d\'administration refusent d\'elles-mêmes (40
     ['GET', '/agents'], ['GET', '/Agents'], ['POST', '/agents/enrollments', { hostId: 'x' }], ['DELETE', '/agents/x'],
     ['GET', '/tailscale/peers'], ['GET', '/journal/verify'], ['GET', '/Journal/Verify/'],
     ['POST', '/services', { name: 'x', hostId: 'x', port: 80 }], ['DELETE', `/services/${sid}`], ['POST', `/services/${sid}/open`, {}],
-    ['POST', '/alerts/1/ack', {}],
+    ['POST', '/alerts/1/ack', {}], ['POST', '/alerts/ack-all', { confirm: true }], ['POST', '/Alerts/Ack-All/', { confirm: true }],
     ['GET', '/backups'], ['GET', '/system/config'], ['POST', '/system/restart', {}],
   ]) {
     assert.equal(await call('viewer', m, u, b), 403, `lecteur : ${m} ${u}`);
@@ -53,6 +53,8 @@ test('opérateur : pas d\'administration ; administrateur : accès conservé', a
     assert.equal(await call('operator', m, u, b), 403, `opérateur : ${m} ${u}`);
   }
   assert.notEqual(await call('operator', 'POST', '/alerts/1/ack', {}), 403, 'l\'opérateur acquitte toujours les alertes');
+  assert.equal(await call('operator', 'POST', '/alerts/ack-all', {}), 400, 'tout acquitter : confirmation exigée');
+  assert.equal(await call('aucun', 'POST', '/alerts/ack-all', { confirm: true }), 403, 'rôle inconnu : refusé');
   assert.equal(await call('admin', 'GET', '/users'), 200);
   assert.equal(await call('admin', 'GET', '/journal/verify'), 200);
   assert.equal(await call('admin', 'GET', '/agents'), 200);
