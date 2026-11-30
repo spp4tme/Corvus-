@@ -91,13 +91,23 @@ export class FixService {
     try { const r = await this.execFor(hostId)('true', { timeoutMs: 15_000, maxBytes: 1024 }); return r.code === 0; } catch { return false; }
   }
 
+  /**
+   * Désarme la minuterie de l'hôte. Rend « armed » (elle était encore là : on l'a arrêtée), « fired » (son fichier a disparu : elle a DÉJÀ restauré la
+   * configuration) ou « unknown » (impossible de le savoir).
+   */
   async #disarm(hostId, rid) {
-    if (!RID_RE.test(rid)) return false;
+    if (!RID_RE.test(rid)) return 'unknown';
     const pre = `/var/tmp/corvus-rb-${rid}`;
     const P = this.options.prefix || '';
     const S = this.options.sudo === 'never' ? "S=''" : "S=''; [ \"$(id -u)\" = 0 ] || S='sudo -n'";
-    const script = `${S}\nPID=$(cat '${P}${pre}.pid' 2>/dev/null); [ -n "$PID" ] && $S kill "$PID" 2>/dev/null\n$S rm -f '${P}${pre}.bak' '${P}${pre}.pid' '${P}${pre}.sh'\ntrue`;
-    try { const r = await this.execFor(hostId)(script, { timeoutMs: 20_000, maxBytes: 4096 }); return r.code === 0; } catch { return false; }
+    const script = `${S}
+if [ -e '${P}${pre}.pid' ]; then PID=$(cat '${P}${pre}.pid' 2>/dev/null); [ -n "$PID" ] && $S kill "$PID" 2>/dev/null; $S rm -f '${P}${pre}.bak' '${P}${pre}.pid' '${P}${pre}.sh'; echo CV-ARMED; else echo CV-FIRED; fi`;
+    try {
+      const r = await this.execFor(hostId)(script, { timeoutMs: 20_000, maxBytes: 4096 });
+      const out = Buffer.isBuffer(r.stdout) ? r.stdout.toString('utf8') : String(r.stdout ?? '');
+      if (r.code !== 0) return 'unknown';
+      return out.includes('CV-FIRED') ? 'fired' : out.includes('CV-ARMED') ? 'armed' : 'unknown';
+    } catch { return 'unknown'; }
   }
 
   async #afterRun(fix, host, runStatus, { user, ip }) {
@@ -105,10 +115,12 @@ export class FixService {
     fix.status = 'verifying';
     if (await this.#reachable(host.id)) {
       const disarmed = await this.#disarm(host.id, fix.rid);
+      // La minuterie a déjà tourné (hôte lent, délai court) : la configuration d'origine est revenue. Ce n'est PAS une réussite.
+      if (disarmed === 'fired') return this.#finish(fix, host, 'rolled-back', "la minuterie de retour arrière de l'hôte avait DÉJÀ restauré la configuration avant la vérification : rien n'est corrigé. Réessayez ; si l'hôte est lent, ce délai est trop court.", { user, ip });
       const ok = runStatus === 'succeeded';
       return this.#finish(fix, host, ok ? 'done' : 'failed', ok
-        ? `correction appliquée, accès vérifié par une NOUVELLE connexion${disarmed ? ', filet de retour arrière désarmé' : ' (désarmement du filet à vérifier sur l\'hôte)'} ; relancez un audit pour le vérifier`
-        : `le playbook a fini en « ${runStatus} » ; l'accès est intact${disarmed ? '' : ' (filet à désarmer sur l\'hôte)'}`, { user, ip });
+        ? `correction appliquée, accès vérifié par une NOUVELLE connexion${disarmed === 'armed' ? ', filet de retour arrière désarmé' : ' (désarmement du filet à vérifier sur l\'hôte)'} ; relancez un audit pour le vérifier`
+        : `le playbook a fini en « ${runStatus} » ; l'accès est intact${disarmed === 'armed' ? '' : ' (filet à désarmer sur l\'hôte)'}`, { user, ip });
     }
     // Accès coupé : la minuterie de l'HÔTE doit le rétablir toute seule. On attend, sans rien inventer.
     fix.status = 'waiting';

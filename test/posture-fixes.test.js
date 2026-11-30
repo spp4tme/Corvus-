@@ -164,6 +164,20 @@ describe('corrections : service et routes', () => {
     assert.equal((await live('true', {})).code, 0, 'l\'hôte est de nouveau joignable');
   });
 
+  test('MINUTERIE DÉJÀ DÉCLENCHÉE avant la vérification (hôte lent) : la correction est annulée, jamais déclarée réussie', async () => {
+    reset(); useFixes({ reload: `touch ${prefix}/reloaded`, timerSec: 3 }, { execFor: () => async (script, o) => {
+      // l'hôte répond (joignable), mais le fichier de la minuterie a disparu : elle a déjà restauré la configuration
+      if (/kill/.test(script)) return { code: 0, stdout: Buffer.from('CV-FIRED\n'), truncated: false };
+      return live(script, o);
+    } });
+    await failingAudit();
+    const r = await fix(admin);
+    const v = await waitFix(r.body.fixId, ['done', 'failed', 'rolled-back', 'lost']);
+    assert.equal(v.status, 'rolled-back', `${v.status} : ${v.message}`);
+    assert.match(v.message, /déjà (été )?(restaurée|annulée)|minuterie/i);
+    assert.doesNotMatch(v.message, /correction appliquée/);
+  });
+
   test('configuration refusée par sshd -t : restauration IMMÉDIATE (sans attendre la minuterie), accès intact, correction en échec', async () => {
     reset(); useFixes({ check: 'false', reload: `touch ${prefix}/reloaded`, timerSec: 3 }); await failingAudit();
     const original = fs.readFileSync(conf, 'utf8');
