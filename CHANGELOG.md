@@ -6,6 +6,15 @@ Publier une version : mettre à jour ce fichier, `package.json` et `agent/Cargo.
 
 ## [Non publié]
 
+## [1.4.1] - 2026-11-30
+
+Même contenu que 1.4.0 ; ne corrige que la publication. L'étiquette `v1.4.0` n'a donné **aucune release GitHub** : le job macOS (expérimental) n'a jamais obtenu de runner et a été **annulé**, et `publier`
+ne tolérait qu'un *échec* de ce job, pas une annulation. (L'image Docker `1.4.0` a bien été publiée ; l'étiquette `v1.4.0` est conservée.) Aussi dans cette version : le correctif de la minuterie de retour arrière (ci-dessous).
+
+### Corrigé
+- **Publication** : `publier` n'exige plus que Linux et Windows ; macOS reste facultatif quel que soit son résultat (échec, annulation, absence).
+- **Une correction guidée dont la minuterie de retour arrière avait déjà tourné** (hôte lent, délai court) était déclarée « appliquée » alors que la configuration d'origine était revenue ; elle est maintenant annulée (« rolled-back »).
+
 ## [1.4.0] - 2026-11-29
 
 **Audit de conformité et gestion des correctifs.** Chaque hôte Linux reçoit un **score de posture** (SSH, comptes, sudo, pare-feu, services, permissions, mises à jour, horloge, journalisation, noyau) avec des corrections proposées, et Corvus
