@@ -349,3 +349,42 @@ describe('état visible et alerte hors ligne', () => {
     assert.match(alerts[0].message, /hors ligne depuis (9|10) min/);
   });
 });
+
+describe('agent dont l\'hôte est supprimé', () => {
+  test('supprimer l\'hôte révoque son agent et ferme son canal', async () => {
+    const h = await (await post('/api/hosts', { name: 'Hôte éphémère', hostname: '127.0.0.1', port: 22, username: 'u', authType: 'password', password: 'x' })).json();
+    const t = await (await post('/api/agents/enrollments', { hostId: h.host.id })).json();
+    const key = newAgentKey();
+    const e = await (await fetch(`${env.base}/api/agent/enroll`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ token: t.token, publicKey: key.publicB64, version: '0.1.0' }) })).json();
+    const a = connect(e.agentId, key);
+    await a.handshake();
+    await a.next('auth_ok');
+    const del = await fetch(`${env.base}/api/hosts/${h.host.id}`, { method: 'DELETE', headers: auth() });
+    assert.equal(del.status, 200);
+    await waitFor(() => a.closed !== null, 5000);
+    assert.equal(env.corvus.ctx.db.get('SELECT COUNT(*) AS n FROM agents WHERE id = ?', e.agentId).n, 0);
+    const again = connect(e.agentId, key);
+    await again.handshake();
+    await waitFor(() => again.closed !== null, 5000);
+    assert.ok(!again.inbox.some((m) => m.type === 'auth_ok'));
+  });
+
+  test('un agent déjà orphelin est refusé, journalisé une seule fois, et ne déclenche plus d\'alerte « hors ligne »', async () => {
+    const e = await enrollAgent();
+    const { db, agents, journal } = env.corvus.ctx;
+    db.run('UPDATE agents SET host_id = NULL, last_seen_at = ? WHERE id = ?', Date.now() - 10 * 60_000, e.body.agentId);
+    for (let i = 0; i < 3; i++) {
+      const a = connect(e.body.agentId, e.key);
+      await a.handshake();
+      await waitFor(() => a.closed !== null, 5000);
+      assert.ok(!a.inbox.some((m) => m.type === 'auth_ok'));
+      assert.equal(agents.connections.has(e.body.agentId), false);
+    }
+    const logged = db.all("SELECT detail FROM audit WHERE type = 'agent' AND event = 'auth-orphan' AND detail LIKE ?", `%${e.body.agentId}%`);
+    assert.equal(logged.length, 1);
+    db.run("DELETE FROM alerts WHERE kind = 'agent.offline'");
+    agents.checkOffline();
+    assert.equal(db.get("SELECT COUNT(*) AS n FROM alerts WHERE kind = 'agent.offline' AND host_id IS NULL").n, 0);
+    assert.equal(journal.verify().ok, true);
+  });
+});

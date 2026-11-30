@@ -44,6 +44,7 @@ export const signedText = (role, challengeB64) => Buffer.from(`corvus-agent-v${P
 export class AgentService {
   constructor({ db, vault, journal, hosts, alerts, blobs, offlineAfterSec = 120 }) {
     Object.assign(this, { db, vault, journal, hosts, alerts, blobs, offlineAfterSec });
+    this.orphansSeen = new Set();
     this.timer = null;
     this.pendingRequests = new Map(); // id → { resolve, reject, timer, agentId }
     this.connections = new Map(); // agentId → ws
@@ -120,7 +121,8 @@ export class AgentService {
   /** Alerte quand un agent enrôlé reste déconnecté plus de `offlineAfterSec` (dédoublonnée par `Alerts`). */
   checkOffline() {
     const limit = Date.now() - this.offlineAfterSec * 1000;
-    for (const a of this.db.all('SELECT id, host_id, last_seen_at FROM agents WHERE last_seen_at IS NOT NULL AND last_seen_at < ?', limit)) {
+    // Un agent orphelin (hôte supprimé) ne peut plus se connecter : il n'y a rien à surveiller.
+    for (const a of this.db.all('SELECT id, host_id, last_seen_at FROM agents WHERE host_id IS NOT NULL AND last_seen_at IS NOT NULL AND last_seen_at < ?', limit)) {
       if (this.connections.has(a.id)) continue;
       const host = this.hosts.find(a.host_id);
       const min = Math.round((Date.now() - a.last_seen_at) / 60_000);
@@ -130,6 +132,11 @@ export class AgentService {
 
   start(everySec = 30) { if (!this.timer) { this.timer = setInterval(() => this.checkOffline(), everySec * 1000); this.timer.unref(); } }
   stop() { clearInterval(this.timer); this.timer = null; }
+
+  /** Révoque tous les agents d'un hôte. À appeler AVANT de supprimer l'hôte (la base remettrait leur `host_id` à NULL). */
+  revokeForHost(hostId) {
+    for (const { id } of this.db.all('SELECT id FROM agents WHERE host_id = ?', hostId)) this.revoke(id);
+  }
 
   revoke(id) {
     const row = this.db.get('SELECT id, host_id FROM agents WHERE id = ?', id);
@@ -183,6 +190,15 @@ export class AgentService {
     } catch { ok = false; }
     if (!ok) {
       this.journal.add({ type: 'agent', event: 'auth-failed', host: this.hosts.find(row.host_id), ok: false, detail: `signature invalide pour l'agent ${row.id}` });
+      return fail('AUTH', 'authentification refusée');
+    }
+    // Agent dont l'hôte a été supprimé : plus aucun canal. Même réponse qu'un refus ; journalisé une fois par démarrage
+    // (l'agent réessaie toutes les 30 s, le journal serait noyé).
+    if (!row.host_id) {
+      if (!this.orphansSeen.has(row.id) && this.orphansSeen.size < 1000) {
+        this.orphansSeen.add(row.id);
+        this.journal.add({ type: 'agent', event: 'auth-orphan', ok: false, user: null, detail: `agent ${row.id} refusé : son hôte a été supprimé (révoquez-le)` });
+      }
       return fail('AUTH', 'authentification refusée');
     }
     // Une seule connexion par agent : la nouvelle remplace l'ancienne (reprise après coupure réseau).

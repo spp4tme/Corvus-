@@ -67,6 +67,7 @@ export function hostRoutes(ctx) {
     pool.drop(id);
     ctx.sftp?.forget(id);
     journal.add({ type: 'admin', event: 'host-delete', user: req.user, host: hosts.get(id), ip: req.ip });
+    ctx.agents?.revokeForHost(id); // sinon l'agent resterait enrôlé, orphelin, et continuerait de se connecter
     hosts.delete(id);
     res.json({ ok: true });
   });
