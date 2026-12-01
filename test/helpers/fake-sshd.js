@@ -93,7 +93,12 @@ let sharedClientKey = null;
  */
 export async function startFakeSshd({ port = 0, hostKey, root, fakeTmux = false, fakeClaude = fakeTmux, windowsLike = false } = {}) {
   const { bash, extraPath } = findBash();
-  const hk = hostKey || utils.generateKeyPairSync('ed25519').private;
+  // Même défaut d'ssh2 pour la clé d'hôte (mesuré : 14 sur 3 000 illisibles, « Malformed OpenSSH private key ») : contrôlée et régénérée.
+  let hk = hostKey;
+  for (let essai = 0; !hk && essai < 20; essai++) {
+    const k = utils.generateKeyPairSync('ed25519').private;
+    if (!(utils.parseKey(k) instanceof Error)) hk = k;
+  }
   const workdir = root || fs.mkdtempSync(path.join(os.tmpdir(), 'corvus-sshd-'));
   // ssh2 produit parfois (≈ 0,7 % des cas, mesuré : 2 sur 300) une clé chiffrée que lui-même ne relit pas (« Malformed OpenSSH
   // private key ») : on la contrôle et on la régénère, sinon le test « clé privée chiffrée + passphrase » échoue au hasard.
