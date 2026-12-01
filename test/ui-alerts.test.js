@@ -60,7 +60,7 @@ test('Journal : « Tout acquitter » demande confirmation puis acquitte les aler
   assert.equal(env.corvus.ctx.db.get('SELECT COUNT(*) AS n FROM alerts WHERE ack_at IS NULL').n, 3);
   await page.getByRole('button', { name: 'Tout acquitter' }).click();
   await page.locator('dialog[open]').getByRole('button', { name: 'Tout acquitter' }).click();
-  await page.getByText('3 alerte(s) acquittée(s)').waitFor();
+  await page.getByText('3 alerte(s) acquittée(s)', { exact: true }).waitFor(); // le message, pas la ligne du journal « … en bloc : … »
   await page.getByText('3 alertes non acquittées').waitFor({ state: 'detached' });
   assert.equal(env.corvus.ctx.db.get('SELECT COUNT(*) AS n FROM alerts WHERE ack_at IS NULL').n, 0);
   assert.equal(env.corvus.ctx.db.get('SELECT COUNT(*) AS n FROM alerts').n, 3, 'rien n\'est supprimé');
