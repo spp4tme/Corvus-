@@ -55,6 +55,9 @@ test('opérateur : pas d\'administration ; administrateur : accès conservé', a
   assert.notEqual(await call('operator', 'POST', '/alerts/1/ack', {}), 403, 'l\'opérateur acquitte toujours les alertes');
   assert.equal(await call('operator', 'POST', '/alerts/ack-all', {}), 400, 'tout acquitter : confirmation exigée');
   assert.equal(await call('aucun', 'POST', '/alerts/ack-all', { confirm: true }), 403, 'rôle inconnu : refusé');
+  for (const [m, u, b] of [['GET', '/notifications/prefs'], ['PUT', '/Notifications/Prefs/', { prefs: { git: true } }], ['DELETE', '/notifications/prefs', { confirm: true }]]) {
+    assert.equal(await call('aucun', m, u, b), 403, `préférences de notification, rôle inconnu : ${m} ${u}`);
+  }
   assert.equal(await call('admin', 'GET', '/users'), 200);
   assert.equal(await call('admin', 'GET', '/journal/verify'), 200);
   assert.equal(await call('admin', 'GET', '/agents'), 200);

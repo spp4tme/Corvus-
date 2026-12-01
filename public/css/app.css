@@ -503,3 +503,10 @@ dialog.dlg[open] { animation: dlg-in 200ms cubic-bezier(0.2, 0.8, 0.2, 1); }
 .cmp-del td:first-child, .cmp-add td:last-child { background: color-mix(in srgb, var(--c-danger, #c62828) 22%, transparent); }
 .cmp-add td:last-child { background: color-mix(in srgb, var(--c-ok, #2e7d32) 22%, transparent); }
 .cmp-fold td { color: var(--c-text-dim); text-align: center; border-block: 1px dashed var(--c-border); }
+
+/* Réglages → Notifications : catégories repliables */
+.notif-cat > summary { display: flex; align-items: center; gap: var(--s-2); cursor: pointer; list-style: none; }
+.notif-cat > summary::-webkit-details-marker { display: none; }
+.notif-cat > summary::before { content: '▸'; color: var(--c-dim, inherit); width: 1em; }
+.notif-cat[open] > summary::before { content: '▾'; }
+.notif-events { padding-left: calc(var(--s-3) * 3); }

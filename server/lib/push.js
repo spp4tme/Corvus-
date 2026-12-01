@@ -1,10 +1,9 @@
 // Notifications Web Push (VAPID, RFC 8292) sans dépendance : le push est envoyé SANS charge
 // utile (pas de chiffrement de contenu nécessaire) ; le service worker récupère ensuite le
 // détail via /api/push/latest avec le cookie de session.
-// Déclencheur : la séquence OSC 777 « notify » émise dans un terminal (voir docs/notifications.md).
+// Ce que contient chaque notification, et à qui elle va : voir notifications.js (centre de notifications).
 import crypto from 'node:crypto';
 import https from 'node:https';
-import { HttpError } from './validate.js';
 import * as v from './validate.js';
 import { logger } from './log.js';
 
@@ -35,7 +34,6 @@ export class PushService {
     this.privateKey = crypto.createPrivateKey({ key: this.keys.privateJwk, format: 'jwk' });
     this.subject = config.vapidSubject;
     this.journal = journal;
-    this.latest = null;
   }
 
   get publicKey() {
@@ -102,19 +100,8 @@ export class PushService {
     });
   }
 
-  /** @param {{title: string, body: string, sessionId?: string, hostId?: string}} n */
-  /**
-   * @param {{title, body, sessionId?, hostId?}} n
-   * @param {{userIds?: string[]}} [to] destinataires ; par défaut : administrateurs et hôte concerné
-   */
-  async notify(n, to = {}) {
-    this.latest = {
-      userIds: to.userIds, title: String(n.title || 'Corvus').slice(0, 120), body: String(n.body || '').slice(0, 400),
-      sessionId: n.sessionId, hostId: n.hostId, alertId: Number.isInteger(n.alertId) ? n.alertId : undefined, severity: n.severity, ts: Date.now(),
-    };
-    let subs = this.subscriptions();
-    if (to.userIds) subs = subs.filter((s) => to.userIds.includes(s.userId));
-    else if (this.audience) subs = subs.filter((s) => this.audience(s.userId, n.hostId));
+  /** Réveille ces appareils (push SANS contenu) ; oublie les abonnements expirés (404 / 410). */
+  async wake(subs) {
     if (!subs.length) return { sent: 0 };
     let sent = 0;
     const dead = [];
@@ -124,19 +111,7 @@ export class PushService {
       else if (code === 404 || code === 410) dead.push(s.endpoint);
       else log.warn(`push refusé (${code}) pour ${new URL(s.endpoint).hostname}`);
     }));
-    if (dead.length) {
-      for (const e of dead) this.unsubscribe(e);
-    }
+    for (const e of dead) this.unsubscribe(e);
     return { sent };
-  }
-
-  latestNotification(user) {
-    const n = this.latest;
-    if (!n || (n.userIds && !n.userIds.includes(user?.id)) || (!n.userIds && this.audience && !this.audience(user?.id, n.hostId))) {
-      throw new HttpError(404, 'NONE', 'Aucune notification');
-    }
-    const { userIds, ...rest } = n;
-    // Boutons de la notification, calculés PAR COMPTE selon ses droits (le service worker ne décide de rien).
-    return { ...rest, actions: this.actionsFor ? this.actionsFor(user, n) : [{ action: 'open', title: 'Ouvrir', url: '/' }] };
   }
 }

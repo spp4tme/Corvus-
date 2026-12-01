@@ -5,6 +5,7 @@ import { GitService } from '../lib/git.js';
 import { MonitorService } from '../lib/monitor.js';
 import { ProxyService } from '../lib/proxy.js';
 import { PushService } from '../lib/push.js';
+import { Notifier } from '../lib/notifications.js';
 import { fileRoutes } from './files.js';
 import { gitRoutes } from './git.js';
 import { monitorRoutes } from './monitor.js';
@@ -51,18 +52,14 @@ export function createServices(ctx) {
   ctx.monitor = new MonitorService(ctx);
   ctx.hostAdmin = new HostAdmin({ pool: ctx.pool, hosts: ctx.hosts, journal: ctx.journal });
   ctx.undo = new UndoService({ db: ctx.db, pool: ctx.pool, blobs: ctx.blobs, journal: ctx.journal, hosts: ctx.hosts });
-  ctx.hostStatus = new HostStatus({ db: ctx.db, hosts: ctx.hosts, pool: ctx.pool, alerts: ctx.alerts, intervalSec: ctx.config.hostProbeSec || 60, downAlertMin: ctx.config.hostDownAlertMin });
+  ctx.hostStatus = new HostStatus({ db: ctx.db, hosts: ctx.hosts, pool: ctx.pool, alerts: ctx.alerts, journal: ctx.journal, intervalSec: ctx.config.hostProbeSec || 60, downAlertMin: ctx.config.hostDownAlertMin });
   ctx.metrics = new MetricsCollector({ db: ctx.db, hosts: ctx.hosts, monitor: ctx.monitor, hostStatus: ctx.hostStatus, intervalSec: ctx.config.metricsIntervalSec || 30 });
   ctx.proxy = new ProxyService({ db: ctx.db, journal: ctx.journal, config: ctx.config });
   ctx.push = new PushService({ db: ctx.db, vault: ctx.vault, config: ctx.config, journal: ctx.journal });
-  // Alertes : aux administrateurs, et aux comptes qui ont accès à l'hôte concerné.
-  ctx.push.audience = (userId, hostId) => {
-    const u = userId && ctx.users.row(userId);
-    if (!u || u.disabled) return false;
-    if (u.role === 'admin') return true;
-    const host = hostId && ctx.hosts.find(hostId);
-    return !!host && !!ctx.users.hostRole(u, host);
-  };
+  // Centre de notifications : chaque entrée du journal et chaque alerte, aux comptes qui la verraient dans le journal
+  // et l'ont choisie (Réglages → Notifications). Voir lib/notifications.js.
+  ctx.notifier = new Notifier({ db: ctx.db, push: ctx.push, users: ctx.users, hosts: ctx.hosts, alerts: ctx.alerts });
+  ctx.journal.subscribe((e) => ctx.notifier.fromJournal(e));
   // Boutons proposés dans la notification, selon les droits du compte qui la lit :
   //   « Ouvrir » toujours ; « Acquitter » si le compte est au moins opérateur sur l'hôte (comme la route d'acquittement) ;
   //   « Isoler… » seulement pour une alerte CRITIQUE d'un hôte dont il est administrateur — et il ne fait JAMAIS isoler :
@@ -70,7 +67,7 @@ export function createServices(ctx) {
   ctx.push.actionsFor = (user, n) => {
     const host = n.hostId ? ctx.hosts.find(n.hostId) : null;
     const hostRole = host ? ctx.users.hostRole(user, host) : null;
-    const actions = [{ action: 'open', title: 'Ouvrir', url: n.sessionId ? '/#/terminal' : (host ? `/#/xray?host=${host.id}` : '/#/journal') }];
+    const actions = [{ action: 'open', title: 'Ouvrir', url: n.url || (n.sessionId ? '/#/terminal' : (host ? `/#/xray?host=${host.id}` : '/#/journal')) }];
     const alert = n.alertId ? ctx.alerts.open(n.alertId) : null;
     if (alert) {
       const mayAck = host ? Users.atLeast(hostRole, 'operator') && Users.atLeast(user.role, 'operator') : Users.atLeast(user.role, 'operator');
@@ -84,7 +81,7 @@ export function createServices(ctx) {
   ctx.notify = (n) => {
     ctx.journal.add({ type: 'terminal', event: 'notify', host: n.hostId ? ctx.hosts.find(n.hostId) : undefined, user: n.owner || null, ip: null, detail: `${n.title} : ${n.body}` });
     // Notification d'un terminal : seulement aux appareils de son propriétaire.
-    ctx.push.notify(n, n.owner ? { userIds: [n.owner.id] } : undefined).catch(() => {});
+    ctx.notifier.terminal(n).catch(() => {});
   };
 }
 

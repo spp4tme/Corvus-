@@ -89,6 +89,11 @@ describe('API : boutons calculés par compte, droits, journal', () => {
     users.setGrants(op.id, [{ scope: 'host', target: ids.maison, role: 'operator' }]);
     const ro = makeUser(env.corvus, { username: 'lecteur', password: 'mot-de-passe-lecteur', role: 'viewer' });
     users.setGrants(ro.id, [{ scope: 'host', target: ids.maison, role: 'viewer' }]);
+    // Un appareil abonné par compte : chaque appareil a sa file de notifications.
+    env.corvus.ctx.push.sendOne = async () => 201;
+    for (const [u, i] of [[env.admin, 1], [op, 2], [ro, 3]]) {
+      env.corvus.ctx.db.run('INSERT INTO push_subscriptions (endpoint, user_id, label, created_at) VALUES (?, ?, ?, ?)', `https://fcm.googleapis.com/fcm/send/appareil-${i}`, u.id, 't', Date.now());
+    }
     // Alerte critique de « maison » : la notification est émise par Alerts.raise (comme en production)
     alertId = alerts.raise({ kind: 'canary:test', severity: 'critical', message: 'Fichier piège touché', hostId: ids.maison });
     env.corvus.ctx.push.sendOne = async () => 201;
@@ -165,10 +170,12 @@ describe('API : boutons calculés par compte, droits, journal', () => {
     env.corvus.ctx.push.sendOne = async (...args) => { calls.push(args); return 201; };
     env.corvus.ctx.db.run('INSERT INTO push_subscriptions (endpoint, user_id, label, created_at) VALUES (?, ?, ?, ?)',
       'https://fcm.googleapis.com/fcm/send/test-endpoint', env.admin.id, 'test', Date.now());
-    await env.corvus.ctx.push.notify({ title: 'Secret', body: 'mot de passe: hunter2', hostId: ids.maison, alertId: 999 });
-    assert.equal(calls.length, 1);
-    assert.equal(calls[0].length, 1, 'seule l\'adresse du service de push est passée à l\'envoi');
-    assert.equal(typeof calls[0][0], 'string');
+    await env.corvus.ctx.notifier.alert({ kind: 'canary:x', body: 'mot de passe: hunter2', hostId: ids.maison, alertId: 999, severity: 'critical' });
+    assert.ok(calls.length >= 1);
+    for (const c of calls) {
+      assert.equal(c.length, 1, 'seule l\'adresse du service de push est passée à l\'envoi');
+      assert.equal(typeof c[0], 'string');
+    }
     assert.ok(!JSON.stringify(calls).includes('hunter2'));
     const src = fs.readFileSync(new URL('../server/lib/push.js', import.meta.url), 'utf8');
     assert.match(src, /'Content-Length': '0'/, 'la requête de push est vide (Content-Length: 0)');

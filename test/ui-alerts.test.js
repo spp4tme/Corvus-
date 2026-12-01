@@ -1,5 +1,5 @@
 // Interface « Tout acquitter » (vue Journal) dans un vrai navigateur : décompte des alertes ouvertes, confirmation,
-// acquittement effectif ; un lecteur ne voit pas le bouton.
+// acquittement effectif ; un lecteur ne voit pas le bouton. Réglages → Notifications : choix enregistrés par compte.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { chromium } from 'playwright-core';
@@ -64,5 +64,24 @@ test('Journal : « Tout acquitter » demande confirmation puis acquitte les aler
   await page.getByText('3 alertes non acquittées').waitFor({ state: 'detached' });
   assert.equal(env.corvus.ctx.db.get('SELECT COUNT(*) AS n FROM alerts WHERE ack_at IS NULL').n, 0);
   assert.equal(env.corvus.ctx.db.get('SELECT COUNT(*) AS n FROM alerts').n, 3, 'rien n\'est supprimé');
+  assert.deepEqual(errors, []);
+});
+
+test('Réglages → Notifications : une catégorie se coche, l\'alerte critique ne se décoche pas, le choix est enregistré', async (t) => {
+  if (!browser) return t.skip('aucun navigateur Chromium/Edge disponible');
+  const { page, errors } = await newPage();
+  await login(page, env.admin);
+  await page.goto(`${env.base}/#/settings`);
+  await page.getByText('Que recevoir ?').waitFor();
+  const git = page.getByRole('checkbox', { name: 'Git', exact: true });
+  assert.equal(await git.isChecked(), false);
+  await git.check();
+  const deadline = Date.now() + 5000;
+  while (env.corvus.ctx.notifier.prefsOf(env.admin.id).git !== true && Date.now() < deadline) await page.waitForTimeout(100);
+  assert.equal(env.corvus.ctx.notifier.prefsOf(env.admin.id).git, true);
+  await page.locator('summary', { hasText: 'Alertes' }).first().locator('span.dim').click(); // déplie sans cocher
+  const ransom = page.getByRole('checkbox', { name: /Rançongiciel/ });
+  assert.equal(await ransom.isChecked(), true);
+  assert.equal(await ransom.isDisabled(), true);
   assert.deepEqual(errors, []);
 });

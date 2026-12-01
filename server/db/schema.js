@@ -459,4 +459,16 @@ CREATE TABLE update_runs (
 CREATE INDEX update_runs_host ON update_runs(host_id, started_at DESC);
 `,
   },
+  {
+    version: 9,
+    name: 'notifications : préférences par compte (catégorie ou événement du journal → reçu ou non)',
+    sql: `
+CREATE TABLE notification_prefs (
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  key TEXT NOT NULL,
+  enabled INTEGER NOT NULL,
+  PRIMARY KEY (user_id, key)
+) WITHOUT ROWID;
+`,
+  },
 ];

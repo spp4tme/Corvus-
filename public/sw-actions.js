@@ -19,7 +19,8 @@
 
   /** Titre + options de showNotification à partir du détail renvoyé par le serveur. */
   function buildNotification(n) {
-    const base = { title: 'Corvus', body: 'Une commande est terminée.' };
+    // Session expirée ou file vide : texte générique (jamais « commande terminée » pour une alerte).
+    const base = { title: 'Corvus', body: 'Nouvelle notification : ouvrez Corvus pour le détail.' };
     const d = { ...base, ...(n || {}) };
     const actions = (Array.isArray(d.actions) ? d.actions : [])
       .filter((a) => a && ALLOWED.includes(a.action))
@@ -32,7 +33,8 @@
         body: String(d.body).slice(0, 400),
         icon: '/icons/icon-192.png',
         badge: '/icons/icon-192.png',
-        tag: d.sessionId || (d.alertId ? `alerte-${d.alertId}` : 'corvus'),
+        // Une étiquette par notification (sinon chaque nouvelle remplace la précédente) ; même alerte ou même terminal : remplacée.
+        tag: d.sessionId || (d.alertId ? `alerte-${d.alertId}` : `corvus-${String(d.key || 'n').slice(0, 40)}-${Number(d.ts) || 0}`),
         // Android affiche les boutons ; certains systèmes (iOS) les ignorent : le corps de la notification ouvre aussi l'application.
         actions: actions.map((a) => ({ action: a.action, title: a.title })),
         data: { url: open ? open.url : safeUrl(d.sessionId ? '/#/terminal' : '/'), actions },
@@ -54,5 +56,11 @@
     return { url: `/api/alerts/${Number(alertId)}/ack`, init: { method: 'POST', credentials: 'same-origin', headers: { 'X-Corvus': '1', 'content-type': 'application/json' }, body: '{}' } };
   }
 
-  root.CorvusSW = { safeUrl, buildNotification, decideClick, ackRequest, ALLOWED, MAX_ACTIONS };
+  /** Adresse de la prochaine notification de cet appareil (abonnement push en paramètre, encodé). */
+  function latestUrl(endpoint) {
+    return typeof endpoint === 'string' && endpoint.startsWith('https://') && endpoint.length <= 1000
+      ? `/api/push/latest?endpoint=${encodeURIComponent(endpoint)}` : '/api/push/latest';
+  }
+
+  root.CorvusSW = { safeUrl, buildNotification, decideClick, ackRequest, latestUrl, ALLOWED, MAX_ACTIONS };
 }(typeof self !== 'undefined' ? self : globalThis));

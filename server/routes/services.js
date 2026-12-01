@@ -20,7 +20,28 @@ export function serviceRoutes(ctx) {
   r.get('/push/key', (req, res) => res.json({ publicKey: push.publicKey, subscriptions: push.count() }));
   r.post('/push/subscribe', (req, res) => res.json(push.subscribe({ ...req.body, userId: req.user.id })));
   r.delete('/push/subscribe', (req, res) => { push.unsubscribe(String(req.body?.endpoint || ''), req.user.id); res.json({ ok: true }); });
-  r.post('/push/test', async (req, res) => res.json(await push.notify({ title: 'Corvus', body: 'Notification de test ✔' }, { userIds: [req.user.id] })));
-  r.get('/push/latest', (req, res) => res.json({ notification: push.latestNotification(req.user) }));
+  r.post('/push/test', async (req, res) => res.json(await ctx.notifier.test(req.user.id)));
+  // Le service worker de CET appareil demande sa prochaine notification (son abonnement en paramètre).
+  r.get('/push/latest', (req, res) => {
+    const endpoint = req.query.endpoint === undefined ? '' : v.str(req.query.endpoint, 'endpoint', { max: 1000 });
+    const n = ctx.notifier.next(req.user, endpoint);
+    res.json({ notification: { ...n, actions: push.actionsFor ? push.actionsFor(req.user, n) : [{ action: 'open', title: 'Ouvrir', url: '/' }] } });
+  });
+
+  // Préférences de notification du compte connecté (les siennes uniquement : aucun identifiant de compte accepté).
+  const viewer = roleGuard(ctx, 'viewer');
+  r.get('/notifications/prefs', viewer, (req, res) => res.json(ctx.notifier.view(req.user.id)));
+  r.put('/notifications/prefs', viewer, (req, res) => {
+    const prefs = req.body?.prefs;
+    ctx.notifier.setPrefs(req.user.id, prefs);
+    ctx.journal.add({ type: 'account', event: 'notify-prefs', user: req.user, ip: req.ip, detail: `préférences de notification : ${Object.keys(prefs).length} réglage(s)` });
+    res.json(ctx.notifier.view(req.user.id));
+  });
+  r.delete('/notifications/prefs', viewer, (req, res) => {
+    if (req.body?.confirm !== true) throw new v.HttpError(400, 'CONFIRM_REQUIRED', 'Confirmation explicite requise (confirm: true)');
+    ctx.notifier.resetPrefs(req.user.id);
+    ctx.journal.add({ type: 'account', event: 'notify-reset', user: req.user, ip: req.ip, detail: 'préférences de notification remises par défaut' });
+    res.json(ctx.notifier.view(req.user.id));
+  });
   return r;
 }

@@ -99,7 +99,7 @@ export function createCorvus(overrides = {}) {
   const journal = new Journal(db);
   const pool = new SshPool({ hosts, knownHosts, config });
   const ctx = { config, storage, db, auth, users, webauthn, vault, hosts, knownHosts, journal, pool, version: pkg.version, token, tokenCreated: created };
-  ctx.alerts = new Alerts({ db, journal, notify: (n) => ctx.push?.notify(n).catch(() => {}) });
+  ctx.alerts = new Alerts({ db, journal, notify: (n) => ctx.notifier?.alert(n).catch(() => {}) });
   ctx.storageMonitor = new StorageMonitor({ storage, config, alerts: ctx.alerts });
   ctx.restoredFrom = restoredFrom;
   ctx.blobs = new BlobStore({ db, vault, dir: storage.blobDir });

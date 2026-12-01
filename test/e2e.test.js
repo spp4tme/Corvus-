@@ -606,12 +606,15 @@ describe('notifications push', () => {
   });
 
   test('séquence OSC 777 dans un terminal → notification enregistrée', async () => {
+    // Un appareil abonné (comme en production) : la notification attend dans sa file.
+    env.corvus.ctx.push.sendOne = async () => 201;
+    env.corvus.ctx.db.run('INSERT OR IGNORE INTO push_subscriptions (endpoint, user_id, label, created_at) VALUES (?, ?, ?, ?)', 'https://fcm.googleapis.com/fcm/send/e2e', env.admin.id, 'e2e', Date.now());
     const t = c.terminal({ host: hostId });
     await t.opened;
     await t.ready();
     t.send("printf '\\033]777;notify;Build;compilation terminée\\007'\n");
     const latest = await waitFor(async () => {
-      const r = await c.api('GET', '/api/push/latest');
+      const r = await c.api('GET', `/api/push/latest?endpoint=${encodeURIComponent('https://fcm.googleapis.com/fcm/send/e2e')}`);
       return r.status === 200 ? r.body.notification : null;
     });
     assert.equal(latest.title, 'Build');

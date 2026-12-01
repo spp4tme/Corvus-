@@ -25,8 +25,8 @@ export function tcpProbe(host, port, timeoutMs = 5000) {
 }
 
 export class HostStatus {
-  constructor({ db, hosts, pool, alerts, intervalSec = 60, downAlertMin = 5, probe = tcpProbe }) {
-    Object.assign(this, { db, hosts, pool, alerts, intervalSec, downAlertMin, probe });
+  constructor({ db, hosts, pool, alerts, journal, intervalSec = 60, downAlertMin = 5, probe = tcpProbe }) {
+    Object.assign(this, { db, hosts, pool, alerts, journal, intervalSec, downAlertMin, probe });
     this.failures = new Map();
     this.nextAt = new Map();
     this.running = false;
@@ -46,6 +46,12 @@ export class HostStatus {
       ON CONFLICT(host_id) DO UPDATE SET state = excluded.state, since = excluded.since, checked_at = excluded.checked_at,
         latency_ms = excluded.latency_ms, error = excluded.error`, hostId, state, since, now, result.latencyMs, result.error);
     if (prev && prev.state !== state) log.info(`${hostId} : ${prev.state} → ${state}`);
+    // Retour d'un hôte resté injoignable assez longtemps pour avoir levé une alerte : on le dit (journal → notification).
+    if (prev?.state === 'down' && state === 'up' && now - prev.since >= this.downAlertMin * 60_000) {
+      const min = Math.round((now - prev.since) / 60_000);
+      this.journal?.add({ type: 'host', event: 'up', host: this.hosts.find(hostId), user: null, ip: null,
+        detail: `de nouveau joignable après ${min >= 120 ? `${Math.round(min / 60)} h` : `${min} min`} d'interruption` });
+    }
     if (state === 'down' && now - since >= this.downAlertMin * 60_000) {
       const host = this.hosts.find(hostId);
       this.alerts?.raise({
