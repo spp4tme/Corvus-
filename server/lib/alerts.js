@@ -2,6 +2,9 @@
 // Une même alerte (type + hôte) non acquittée n'est pas répétée avant `dedupMs`.
 import { HttpError } from './validate.js';
 
+/** `ack_by` d'une alerte acquittée d'office parce que les alertes de son hôte sont coupées. */
+export const MUTED_BY = '(alertes coupées)';
+
 export class Alerts {
   constructor({ db, journal, notify, dedupMs = 3600_000 }) {
     Object.assign(this, { db, journal, notify, dedupMs });
@@ -9,13 +12,23 @@ export class Alerts {
 
   /** @param {{kind: string, severity: 'info'|'warn'|'critical', message: string, hostId?: string, data?: object}} a */
   raise(a) {
-    const recent = this.db.get(`SELECT id FROM alerts WHERE kind = ? AND IFNULL(host_id, '') = ? AND ack_at IS NULL AND ts > ?
+    // Hôte dont les alertes sont coupées (réglage d'un administrateur de l'hôte) : l'alerte est conservée et journalisée,
+    // mais déjà acquittée et sans notification. Une alerte CRITIQUE (rançongiciel, fichier piège…) passe toujours.
+    const muted = !!a.hostId && a.severity !== 'critical' && this.isMuted(a.hostId);
+    // Dédoublonnage : une alerte coupée est acquittée d'office, on regarde donc aussi les alertes acquittées.
+    const recent = this.db.get(`SELECT id FROM alerts WHERE kind = ? AND IFNULL(host_id, '') = ? ${muted ? '' : 'AND ack_at IS NULL '}AND ts > ?
       ORDER BY id DESC LIMIT 1`, a.kind, a.hostId || '', Date.now() - this.dedupMs);
     if (recent) return null;
-    const r = this.db.run('INSERT INTO alerts (ts, host_id, kind, severity, message, data) VALUES (?, ?, ?, ?, ?, ?)',
-      Date.now(), a.hostId ?? null, a.kind, a.severity, String(a.message).slice(0, 500), a.data ? JSON.stringify(a.data) : null);
+    const now = Date.now();
+    const r = this.db.run('INSERT INTO alerts (ts, host_id, kind, severity, message, data, ack_at, ack_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+      now, a.hostId ?? null, a.kind, a.severity, String(a.message).slice(0, 500), a.data ? JSON.stringify(a.data) : null,
+      muted ? now : null, muted ? MUTED_BY : null);
     const id = Number(r.lastInsertRowid);
-    this.journal?.add({ type: 'alert', event: a.kind, ok: a.severity === 'info', detail: a.message });
+    this.journal?.add({ type: 'alert', event: a.kind, ok: a.severity === 'info', detail: muted ? `${a.message} (alertes de l'hôte coupées)` : a.message });
+    if (muted) {
+      try { this.onRaised?.({ id, kind: a.kind, severity: a.severity, hostId: a.hostId, message: a.message }); } catch { /* ignoré */ }
+      return id;
+    }
     // `alertId` et `severity` servent à proposer « Acquitter » / « Isoler… » dans la notification (voir push.js).
     this.notify?.({ title: a.severity === 'critical' ? 'Corvus — alerte' : 'Corvus', body: a.message, hostId: a.hostId, alertId: id, severity: a.severity });
     // Déclencheurs d'automatisation (liste d'autorisations d'un administrateur) : n'interrompt JAMAIS la levée d'une alerte.
@@ -65,6 +78,12 @@ export class Alerts {
       this.journal?.add({ type: 'alert', event: 'ack-all', ip, detail: `${rows.length} alerte(s) acquittée(s) en bloc : ${summary}` });
     }
     return rows.length;
+  }
+
+  /** Les alertes non critiques de cet hôte sont-elles coupées ? */
+  isMuted(hostId) {
+    const row = this.db.get('SELECT extra FROM hosts WHERE id = ?', hostId);
+    try { return JSON.parse(row?.extra || '{}').alertsMuted === true; } catch { return false; }
   }
 
   /** Alerte non acquittée ? (pour décider des boutons d'une notification) */

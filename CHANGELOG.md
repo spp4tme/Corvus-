@@ -7,6 +7,9 @@ Publier une version : mettre à jour ce fichier, `package.json` et `agent/Cargo.
 ## [Non publié]
 
 ### Ajouté
+- **Alertes par hôte** : case « Recevoir les alertes et notifications de cet hôte » dans le réglage de l'hôte (administrateur de l'hôte ; badge « alertes coupées » sur sa carte).
+  Décochée, les alertes non critiques de l'hôte restent dans l'historique et le journal, mais sont acquittées d'office : ni notification, ni bannière. Les alertes **critiques** (rançongiciel, fichier piège…) passent toujours ;
+  les déclencheurs d'automatisation sur alerte restent actifs.
 - **« Tout acquitter »** dans la vue Journal : les alertes ouvertes (celles de la bannière « ⚠ N alertes ») s'acquittent d'un coup, après confirmation (`POST /api/alerts/ack-all`, `confirm: true` exigé côté serveur, rôle « operator »).
   Un compte restreint n'acquitte que les alertes de ses hôtes ; au plus 5 000 par appel ; une seule entrée de journal avec le décompte par type. Rien n'est supprimé.
 

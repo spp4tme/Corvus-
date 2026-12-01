@@ -89,7 +89,7 @@ test('routes d\'hôte : la barrière générique revérifie le droit SUR L\'HÔT
   }
   // Hôte accordé en lecture : lecteur → refus des lectures sensibles et de toute écriture, quelles que soient les variantes
   for (const [m, p, b] of [['GET', `/hosts/${h1.id}/admin/logs`], ['GET', `/Hosts/${h1.id}/ADMIN/LOGS/`], ['GET', `/hosts/${h1.id}/admin/firewall`], ['POST', `/hosts/${h1.id}/fs/mkdir`, {}],
-    ['POST', `/hosts/${h1.id}/xray/proc`, {}], ['POST', `/hosts/${h1.id}/Isolation/`, {}], ['PATCH', `/hosts/${h1.id}/`, { name: 'x' }]]) {
+    ['POST', `/hosts/${h1.id}/xray/proc`, {}], ['POST', `/hosts/${h1.id}/Isolation/`, {}], ['PATCH', `/hosts/${h1.id}/`, { name: 'x' }], ['PATCH', `/Hosts/${h1.id}`, { alertsMuted: true }]]) {
     assert.equal(await call('viewer', m, p, b, u.id), 403, `${m} ${p}`);
   }
   // Les routes globales voisines ne sont pas happées par la barrière (« /hosts/test » n'est pas un identifiant d'hôte)

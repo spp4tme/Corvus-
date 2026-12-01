@@ -104,6 +104,8 @@ export class HostRegistry {
     if (has('icon')) base.icon = v.oneOf(input.icon, v.ICONS, 'icône');
     if (has('group')) base.group = v.str(input.group ?? '', 'groupe', { max: 48 }).trim();
     if (has('pinned')) base.pinned = v.bool(input.pinned);
+    // Alertes coupées (non critiques) : stocké seulement quand il est actif.
+    if (has('alertsMuted')) { if (v.bool(input.alertsMuted)) base.alertsMuted = true; else delete base.alertsMuted; }
     if (has('tmux')) base.tmux = v.bool(input.tmux);
     if (has('tmuxSession')) base.tmuxSession = v.tmuxName(input.tmuxSession);
     if (has('claudeDir')) base.claudeDir = v.claudeDir(input.claudeDir);

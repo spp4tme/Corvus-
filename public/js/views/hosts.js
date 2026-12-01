@@ -66,7 +66,7 @@ export default {
             h('div', { class: 'host-addr ellipsis' }, agentOnly ? (host.hostname || 'agent seul, sans accès SSH') : `${host.username}@${host.hostname}${host.port !== 22 ? `:${host.port}` : ''}`)),
           state.isAdmin ? button({ label: host.pinned ? 'Désépingler' : 'Épingler', icon: 'pin', iconOnly: true, variant: 'ghost', pressed: host.pinned, onClick: () => togglePin(host) }) : null,
           state.isAdmin ? button({ label: 'Modifier', icon: 'edit', iconOnly: true, variant: 'ghost', onClick: () => editHost(host) }) : null),
-        (status || missing || agentOnly || host.tmux || host.agent || host.osEffective === 'windows') ? h('div', { class: 'row' }, status, missing, agentOnly ? badge('agent seul') : null, host.osEffective === 'windows' ? badge('Windows') : null, host.agent ? badge(host.agent.online ? 'agent' : 'agent hors ligne', host.agent.online ? 'accent' : 'warn') : null, host.tmux ? badge(`tmux · ${host.tmuxSession}`, 'accent') : null) : null,
+        (status || missing || agentOnly || host.tmux || host.agent || host.alertsMuted || host.osEffective === 'windows') ? h('div', { class: 'row' }, status, missing, agentOnly ? badge('agent seul') : null, host.osEffective === 'windows' ? badge('Windows') : null, host.alertsMuted ? badge('alertes coupées') : null, host.agent ? badge(host.agent.online ? 'agent' : 'agent hors ligne', host.agent.online ? 'accent' : 'warn') : null, host.tmux ? badge(`tmux · ${host.tmuxSession}`, 'accent') : null) : null,
         result,
         host.role === 'viewer' ? h('div', null, badge('lecture seule')) : null,
         agentOnly ? h('div', { class: 'host-actions' },
@@ -210,6 +210,8 @@ export function editHost(host) {
   });
   const pin = checkbox('Épingler en haut de la liste', { checked: !!v.pinned });
   const tmux = checkbox('Ouvrir les terminaux dans tmux (reprise après coupure)', { checked: !!v.tmux });
+  const notif = checkbox('Recevoir les alertes et notifications de cet hôte', { checked: !v.alertsMuted });
+  const notifHint = h('div', { class: 'dim span-2' }, 'Décoché : les alertes restent dans l\'historique et le journal, sans notification ni bannière. Les alertes critiques (rançongiciel, fichier piège…) arrivent toujours.');
   const fTmux = field({ label: 'Nom de session tmux', control: input({ value: v.tmuxSession || 'corvus' }) });
   const fClaudeDir = field({
     label: 'Claude Code : dossier de projet par défaut',
@@ -233,7 +235,8 @@ export function editHost(host) {
     authFields,
     h('div', { class: 'field span-2' }, h('span', { class: 'field-label' }, 'Icône'), iconPick),
     fGroup, groupsList, fOs, fTmux,
-    h('div', { class: 'span-2' }, pin, tmux),
+    h('div', { class: 'span-2' }, pin, tmux, notif),
+    notifHint,
     fClaudeDir, fClaudeCmd, claudeWarn,
     result);
 
@@ -241,7 +244,7 @@ export function editHost(host) {
     const val = (f) => f.querySelector('input,textarea').value;
     const body = {
       name: val(fName).trim(), hostname: val(fHost).trim(), port: val(fPort).trim() || 22, username: val(fUser).trim(),
-      authType, os: osSel.value, icon: iconName, group: val(fGroup).trim(), pinned: pin.input.checked, tmux: tmux.input.checked,
+      authType, os: osSel.value, icon: iconName, group: val(fGroup).trim(), pinned: pin.input.checked, tmux: tmux.input.checked, alertsMuted: !notif.input.checked,
       tmuxSession: val(fTmux).trim() || 'corvus',
       claudeDir: val(fClaudeDir).trim(), claudeCmd: val(fClaudeCmd).trim() || 'claude',
     };
