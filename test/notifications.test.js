@@ -190,6 +190,20 @@ describe('centre de notifications', () => {
     assert.throws(() => notifier.next(u.op, 'https://fcm.googleapis.com/fcm/send/ops'), /Aucune/, 'expirée après 15 min');
   });
 
+  test('audit 1.4.2 : droit retiré (ou compte désactivé) APRÈS la mise en file → la notification n\'est plus livrée', async () => {
+    ctx.journal.add({ type: 'admin', event: 'host-delete', host: ctx.hosts.find(ids.maison), user: null, detail: 'contenu de maison' });
+    await settle();
+    ctx.users.setGrants(u.op.id, []); // l'accès à « maison » est retiré pendant que la notification attend
+    try {
+      assert.throws(() => ctx.notifier.next(u.op, 'https://fcm.googleapis.com/fcm/send/ops'), /Aucune/);
+      assert.throws(() => ctx.notifier.next(u.op, ''), /Aucune/, 'ni par la lecture sans appareil');
+    } finally { ctx.users.setGrants(u.op.id, [{ scope: 'host', target: ids.maison, role: 'operator' }]); }
+    ctx.journal.add({ type: 'admin', event: 'host-create', host: ctx.hosts.find(ids.maison), user: null });
+    await settle();
+    ctx.db.run('UPDATE users SET disabled = 1 WHERE id = ?', u.ro.id);
+    try { assert.throws(() => ctx.notifier.next(u.ro, 'https://fcm.googleapis.com/fcm/send/ro'), /Aucune/); } finally { ctx.db.run('UPDATE users SET disabled = 0 WHERE id = ?', u.ro.id); }
+  });
+
   test('compte désactivé : plus rien', async () => {
     ctx.db.run('UPDATE users SET disabled = 1 WHERE id = ?', u.ro.id);
     ctx.journal.add({ type: 'admin', event: 'host-delete', host: ctx.hosts.find(ids.maison), user: null });

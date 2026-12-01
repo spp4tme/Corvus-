@@ -239,7 +239,7 @@ export class Notifier {
     const payload = {
       title: String(n.title || titleOf(n.key)).slice(0, 120), body: String(n.body || '').slice(0, 400), key: n.key,
       hostId: n.hostId, sessionId: n.sessionId, alertId: Number.isInteger(n.alertId) ? n.alertId : undefined,
-      severity: n.severity, url: n.url, ts: this.now(),
+      severity: n.severity, url: n.url, ts: this.now(), actorId: n.actorId,
     };
     return this.#send(recipients, payload);
   }
@@ -288,16 +288,23 @@ export class Notifier {
    */
   next(user, endpoint) {
     const now = this.now();
-    const mine = this.push.subscriptions().find((s) => s.endpoint === endpoint && s.userId === user?.id);
-    if (mine) {
-      const q = (this.queues.get(endpoint) || []).filter((x) => now - x.at < this.ttlMs && x.userId === user.id);
-      const item = q.shift();
-      this.queues.set(endpoint, q);
-      if (item) return item.n;
-    } else {
-      for (const s of this.push.subscriptions().filter((x) => x.userId === user?.id)) {
-        const q = (this.queues.get(s.endpoint) || []).filter((x) => now - x.at < this.ttlMs);
-        if (q.length) return q[q.length - 1].n;
+    // Droits revérifiés À LA LIVRAISON (audit 1.4.2) : un accès retiré ou un compte désactivé pendant que la
+    // notification attendait dans la file → elle n'est plus livrée.
+    const row = user?.id && this.users.row(user.id);
+    const ok = (x) => now - x.at < this.ttlMs && x.userId === user.id && (x.n.key === 'test' || x.n.key === 'summary' || this.#visible(row, x.n.hostId, x.n.actorId));
+    const deliver = (x) => { const { actorId, ...n } = x.n; return n; };
+    if (row && !row.disabled) {
+      const mine = this.push.subscriptions().find((s) => s.endpoint === endpoint && s.userId === user.id);
+      if (mine) {
+        const q = (this.queues.get(endpoint) || []).filter(ok);
+        const item = q.shift();
+        this.queues.set(endpoint, q);
+        if (item) return deliver(item);
+      } else {
+        for (const s of this.push.subscriptions().filter((x) => x.userId === user.id)) {
+          const q = (this.queues.get(s.endpoint) || []).filter(ok);
+          if (q.length) return deliver(q[q.length - 1]);
+        }
       }
     }
     throw new HttpError(404, 'NONE', 'Aucune notification');
