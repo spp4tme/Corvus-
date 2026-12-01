@@ -60,6 +60,7 @@ Corvus n'écoute que sur `127.0.0.1:7680`. Au premier lancement, un token s'affi
 - **Comparer** un fichier de configuration entre 2 à 5 hôtes, côte à côte, mots de passe masqués ([wiki](https://github.com/spp4tme/Corvus-/wiki/Comparer)).
 - **Rechercher dans vos replays** de sessions et exporter en `.cast` ([wiki](https://github.com/spp4tme/Corvus-/wiki/Enregistrements-et-partage)).
 - **Notifications avec boutons** : Ouvrir, Acquitter, Isoler… (la confirmation reste dans l'application) ([wiki](https://github.com/spp4tme/Corvus-/wiki/Notifications)).
+- **Notifications au choix** : chaque événement du journal et chaque alerte, par catégorie ou événement, pour chaque compte ; alertes coupées par hôte ([wiki](https://github.com/spp4tme/Corvus-/wiki/Notifications)).
 - **Copier un fichier ou un dossier d'un hôte à l'autre**, annulable ([wiki](https://github.com/spp4tme/Corvus-/wiki/Copie-d-hote-a-hote)).
 - **Partager vers Corvus** depuis le menu Partager (Android, ordinateur) ; sur **iPhone**, Safari ne le permet pas : utilisez un Raccourci Apple
   ([wiki](https://github.com/spp4tme/Corvus-/wiki/Raccourci-iPhone)).

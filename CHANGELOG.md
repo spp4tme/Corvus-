@@ -6,7 +6,19 @@ Publier une version : mettre à jour ce fichier, `package.json` et `agent/Cargo.
 
 ## [Non publié]
 
+## [1.4.2] - 2026-12-01
+
+**Notifications au choix.** Jusqu'ici, seules les alertes et la séquence « commande terminée » d'un terminal produisaient une notification, et
+un appareil pouvait afficher la mauvaise (voir *Corrigé*). Désormais **chaque événement du journal et chaque alerte** peut être notifié, et
+chaque compte choisit ce qu'il reçoit. Audit : `docs/audit-1.4.2.md`.
+
 ### Ajouté
+- **Centre de notifications** : *Réglages → Notifications → Que recevoir ?*, une case par catégorie (28, une par type du journal) et par événement
+  nommé (environ 80). Défauts sobres : alertes, sécurité, comptes, sauvegardes et résultats d'opérations longues activés ; actions courantes coupées.
+  Un compte ne reçoit que ce que le journal lui montrerait (droits revérifiés à la livraison) ; ses propres actions ne lui sont pas notifiées,
+  sauf le résultat d'une opération longue (réglable). Alertes critiques toujours envoyées. Au plus 20 notifications par minute et par compte,
+  puis un résumé. Routes `GET/PUT/DELETE /api/notifications/prefs` (son propre compte ; remise par défaut confirmée ; journalisées). Migration 9.
+- **« Hôte de nouveau joignable »** : nouvel événement quand un hôte revient après une interruption qui avait levé une alerte.
 - **Alertes par hôte** : case « Recevoir les alertes et notifications de cet hôte » dans le réglage de l'hôte (administrateur de l'hôte ; badge « alertes coupées » sur sa carte).
   Décochée, les alertes non critiques de l'hôte restent dans l'historique et le journal, mais sont acquittées d'office : ni notification, ni bannière. Les alertes **critiques** (rançongiciel, fichier piège…) passent toujours ;
   les déclencheurs d'automatisation sur alerte restent actifs.
@@ -14,6 +26,12 @@ Publier une version : mettre à jour ce fichier, `package.json` et `agent/Cargo.
   Un compte restreint n'acquitte que les alertes de ses hôtes ; au plus 5 000 par appel ; une seule entrée de journal avec le décompte par type. Rien n'est supprimé.
 
 ### Corrigé
+- **Une notification pouvait afficher le mauvais contenu** : le serveur ne gardait qu'**une** « dernière notification » pour tous les comptes et
+  appareils ; deux événements rapprochés, ou un appareil d'un compte sans accès, donnaient la notification d'un autre événement ou le texte générique
+  « Une commande est terminée », et chaque notification remplaçait la précédente. Chaque appareil a maintenant sa file (50 au plus, 15 min) et
+  chaque notification sa propre étiquette.
+- **Sécurité (audit 1.4.2, faible)** : une notification en attente restait lisible par un compte dont l'accès à l'hôte avait été retiré, ou qui
+  avait été désactivé, entre-temps ; les droits sont revérifiés à la livraison.
 - **Supprimer un hôte laissait son agent enrôlé** : orphelin, il continuait de s'authentifier et levait une alerte « Agent de un hôte hors ligne » toutes les heures. L'agent est désormais révoqué avec l'hôte ;
   un agent déjà orphelin est refusé (journalisé une fois par démarrage) et n'alerte plus. Pour un agent orphelin existant : le révoquer dans la page Agents.
 
