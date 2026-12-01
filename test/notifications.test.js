@@ -204,6 +204,23 @@ describe('centre de notifications', () => {
     try { assert.throws(() => ctx.notifier.next(u.ro, 'https://fcm.googleapis.com/fcm/send/ro'), /Aucune/); } finally { ctx.db.run('UPDATE users SET disabled = 0 WHERE id = ?', u.ro.id); }
   });
 
+  test('une notification restée en file ne décale plus les suivantes : chaque push livre tout ce qui attend', async () => {
+    const { notifier } = ctx;
+    const ep = 'https://fcm.googleapis.com/fcm/send/admin-tel';
+    await notifier.test(u.admin.id); // affichée par un ancien service worker sans être retirée de la file
+    ctx.journal.add({ type: 'auth', event: 'login', ok: false, user: null, detail: 'BAD_CREDENTIALS (x)' });
+    await settle();
+    const got = notifier.pending(u.admin, ep);
+    assert.deepEqual(got.map((n) => n.title), ['Corvus', 'Échec de connexion à Corvus'], 'le test ET la connexion échouée, dans l\'ordre');
+    assert.ok(!got.some((n) => 'actorId' in n), 'champ interne jamais livré');
+    // Push sans nouveauté : la dernière est réaffichée (même étiquette côté appareil), jamais le texte générique
+    assert.deepEqual(notifier.pending(u.admin, ep).map((n) => n.title), ['Échec de connexion à Corvus']);
+    // Adresse écrite autrement (normalisation d'URL) : c'est bien le même appareil
+    await notifier.dispatch({ key: 'other', body: 'x', critical: true });
+    assert.equal(notifier.pending(u.admin, 'HTTPS://FCM.GOOGLEAPIS.COM/fcm/send/admin-tel').length, 1);
+    drain(u.admin, 'admin-pc');
+  });
+
   test('compte désactivé : plus rien', async () => {
     ctx.db.run('UPDATE users SET disabled = 1 WHERE id = ?', u.ro.id);
     ctx.journal.add({ type: 'admin', event: 'host-delete', host: ctx.hosts.find(ids.maison), user: null });
@@ -266,6 +283,21 @@ describe('routes des préférences', () => {
     assert.equal((await a.api('PUT', '/api/notifications/prefs', { prefs: { userId: true } })).status, 400);
     assert.equal((await a.api('GET', `/api/push/latest?endpoint=${'x'.repeat(2000)}`)).status, 400);
     assert.deepEqual({ ...env.corvus.ctx.notifier.prefsOf('lecteur-a') }, {});
+  });
+
+  test('/api/push/latest : toutes les notifications en attente de l\'appareil, avec leurs boutons', async () => {
+    const { ctx } = { ctx: env.corvus.ctx };
+    const me = ctx.users.byName('lecteur-a');
+    const ep = 'https://fcm.googleapis.com/fcm/send/route-a';
+    ctx.push.sendOne = async () => 201;
+    ctx.db.run('INSERT INTO push_subscriptions (endpoint, user_id, label, created_at) VALUES (?, ?, ?, ?)', ep, me.id, 'a', Date.now());
+    await ctx.notifier.test(me.id);
+    await ctx.notifier.test(me.id);
+    const r = await a.api('GET', `/api/push/latest?endpoint=${encodeURIComponent(ep)}`);
+    assert.equal(r.status, 200);
+    assert.equal(r.body.notifications.length, 2);
+    assert.deepEqual(r.body.notification, r.body.notifications[0], 'compatibilité : la première');
+    assert.ok(r.body.notifications.every((n) => Array.isArray(n.actions) && n.actions[0].action === 'open'));
   });
 
   test('variantes de casse et « / » final ; sans compte : 401 ; sans en-tête anti-CSRF : 403', async () => {

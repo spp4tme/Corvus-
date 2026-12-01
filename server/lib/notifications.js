@@ -132,6 +132,12 @@ export function entryKey(e) {
   return TYPES.has(e.type) ? e.type : 'other';
 }
 
+/** Même forme que l'adresse enregistrée par PushService.validateEndpoint (URL normalisée). */
+function normEndpoint(e) {
+  if (typeof e !== 'string' || !e) return '';
+  try { return new URL(e).toString(); } catch { return e; }
+}
+
 const titleOf = (key) => EVENTS.get(key)?.label || TYPES.get(key)?.label || 'Corvus';
 
 export class Notifier {
@@ -141,6 +147,7 @@ export class Notifier {
   constructor({ db, push, users, hosts, alerts, now = Date.now, perMinute = 20, dedupMs = 60_000, queueMax = 50, ttlMs = 15 * 60_000 }) {
     Object.assign(this, { db, push, users, hosts, alerts, now, perMinute, dedupMs, queueMax, ttlMs });
     this.queues = new Map(); // endpoint → [{ id, n, at }]
+    this.lastDelivered = new Map(); // endpoint → dernier élément livré (push sans nouveauté : on le réaffiche, même étiquette)
     this.recent = new Map(); // `${userId}|${key}|${hostId}` → ts (dédoublonnage)
     this.rate = new Map(); // userId → { minute, count, dropped }
     this.seq = 0;
@@ -287,7 +294,19 @@ export class Notifier {
    * un abonnement du compte ; sinon (ancien service worker), la plus récente destinée au compte, sans la retirer.
    */
   next(user, endpoint) {
+    const [n] = this.pending(user, endpoint, 1);
+    if (!n) throw new HttpError(404, 'NONE', 'Aucune notification');
+    return n;
+  }
+
+  /**
+   * TOUT ce qui attend dans la file de CET appareil (au plus `max`, les plus anciennes d'abord), retiré de la file.
+   * Le service worker affiche chaque élément : une notification qui n'a pas été récupérée (push perdu, ancien service
+   * worker…) ne décale plus toutes les suivantes. File vide : la dernière livrée (même étiquette : elle se remplace).
+   */
+  pending(user, endpoint, max = 10) {
     const now = this.now();
+    endpoint = normEndpoint(endpoint);
     // Droits revérifiés À LA LIVRAISON (audit 1.4.2) : un accès retiré ou un compte désactivé pendant que la
     // notification attendait dans la file → elle n'est plus livrée.
     const row = user?.id && this.users.row(user.id);
@@ -297,17 +316,22 @@ export class Notifier {
       const mine = this.push.subscriptions().find((s) => s.endpoint === endpoint && s.userId === user.id);
       if (mine) {
         const q = (this.queues.get(endpoint) || []).filter(ok);
-        const item = q.shift();
+        const items = q.splice(0, max);
         this.queues.set(endpoint, q);
-        if (item) return deliver(item);
+        if (items.length) {
+          this.lastDelivered.set(endpoint, items[items.length - 1]);
+          return items.map(deliver);
+        }
+        if (max > 1) { const last = this.lastDelivered.get(endpoint); if (last && ok(last)) return [deliver(last)]; }
       } else {
+        // Ancien service worker (sans son abonnement) : la plus récente destinée au compte, sans la retirer.
         for (const s of this.push.subscriptions().filter((x) => x.userId === user.id)) {
           const q = (this.queues.get(s.endpoint) || []).filter(ok);
-          if (q.length) return deliver(q[q.length - 1]);
+          if (q.length) return [deliver(q[q.length - 1])];
         }
       }
     }
-    throw new HttpError(404, 'NONE', 'Aucune notification');
+    return [];
   }
 
   /** « Envoyer un test » : aux appareils du compte, sans préférence ni limite. */

@@ -29,7 +29,8 @@ chaque compte choisit ce qu'il reçoit. Audit : `docs/audit-1.4.2.md`.
 - **Une notification pouvait afficher le mauvais contenu** : le serveur ne gardait qu'**une** « dernière notification » pour tous les comptes et
   appareils ; deux événements rapprochés, ou un appareil d'un compte sans accès, donnaient la notification d'un autre événement ou le texte générique
   « Une commande est terminée », et chaque notification remplaçait la précédente. Chaque appareil a maintenant sa file (50 au plus, 15 min) et
-  chaque notification sa propre étiquette.
+  chaque notification sa propre étiquette. À chaque push, l'appareil récupère **tout** ce qui l'attend (une notification non récupérée ne
+  décale plus les suivantes : constaté sur un vrai téléphone, qui affichait le test précédent au lieu du nouvel événement).
 - **Sécurité (audit 1.4.2, faible)** : une notification en attente restait lisible par un compte dont l'accès à l'hôte avait été retiré, ou qui
   avait été désactivé, entre-temps ; les droits sont revérifiés à la livraison.
 - **Supprimer un hôte laissait son agent enrôlé** : orphelin, il continuait de s'authentifier et levait une alerte « Agent de un hôte hors ligne » toutes les heures. L'agent est désormais révoqué avec l'hôte ;

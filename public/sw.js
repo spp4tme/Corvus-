@@ -1,7 +1,7 @@
 // Service worker Corvus : coquille de l'app disponible hors ligne.
 // L'API, les WebSockets, les téléchargements et le proxy ne sont JAMAIS mis en cache.
 importScripts('/sw-actions.js', '/sw-share.js'); // actions des notifications et « Partager vers Corvus » (logique pure, testée à part)
-const VERSION = 'corvus-v34';
+const VERSION = 'corvus-v35';
 const SHELL = [
   '/', '/index.html', '/manifest.webmanifest',
   '/css/tokens.css', '/css/app.css',
@@ -83,14 +83,17 @@ self.addEventListener('fetch', (event) => {
 // prochaine notification de la file de CET appareil (identifié par son abonnement).
 self.addEventListener('push', (event) => {
   event.waitUntil((async () => {
-    let n = {};
+    let list = [];
     try {
       const sub = await self.registration.pushManager.getSubscription();
       const res = await fetch(self.CorvusSW.latestUrl(sub && sub.endpoint), { credentials: 'same-origin', headers: { 'X-Corvus': '1' } });
-      if (res.ok) n = (await res.json()).notification || {};
+      if (res.ok) { const body = await res.json(); list = Array.isArray(body.notifications) ? body.notifications : (body.notification ? [body.notification] : []); }
     } catch { /* message générique */ }
-    const { title, options } = self.CorvusSW.buildNotification(n);
-    await self.registration.showNotification(title, options);
+    // Tout ce qui attendait (borné) ; rien : texte générique (un push doit toujours afficher quelque chose).
+    for (const n of (list.length ? list.slice(0, 10) : [{}])) {
+      const { title, options } = self.CorvusSW.buildNotification(n);
+      await self.registration.showNotification(title, options);
+    }
   })());
 });
 

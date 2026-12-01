@@ -24,8 +24,11 @@ export function serviceRoutes(ctx) {
   // Le service worker de CET appareil demande sa prochaine notification (son abonnement en paramètre).
   r.get('/push/latest', (req, res) => {
     const endpoint = req.query.endpoint === undefined ? '' : v.str(req.query.endpoint, 'endpoint', { max: 1000 });
-    const n = ctx.notifier.next(req.user, endpoint);
-    res.json({ notification: { ...n, actions: push.actionsFor ? push.actionsFor(req.user, n) : [{ action: 'open', title: 'Ouvrir', url: '/' }] } });
+    const withActions = (n) => ({ ...n, actions: push.actionsFor ? push.actionsFor(req.user, n) : [{ action: 'open', title: 'Ouvrir', url: '/' }] });
+    const list = ctx.notifier.pending(req.user, endpoint).map(withActions);
+    if (!list.length) throw new v.HttpError(404, 'NONE', 'Aucune notification');
+    // `notification` : la première (anciens service workers) ; `notifications` : toutes celles qui attendaient.
+    res.json({ notification: list[0], notifications: list });
   });
 
   // Préférences de notification du compte connecté (les siennes uniquement : aucun identifiant de compte accepté).
