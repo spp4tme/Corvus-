@@ -2,7 +2,9 @@
 // journal, jamais de secret avec un paramètre libre). Aucune commande ne contient de texte venu d'un utilisateur : seuls `rid` (identifiant hexadécimal
 // choisi par Corvus) et, pour le pare-feu, `port` (entier lu dans la fiche de l'hôte) sont des paramètres.
 //
-// FILET DE RETOUR ARRIÈRE (corrections qui peuvent couper l'accès : SSH, pare-feu) — posé SUR L'HÔTE AVANT le changement :
+// FILET DE RETOUR ARRIÈRE (corrections qui peuvent couper l'accès : SSH, pare-feu) — posé SUR L'HÔTE AVANT le changement.
+// Tout vit dans un dossier PRIVÉ /var/lib/corvus-rb-<rid>/ (root, 700), jamais dans /var/tmp ni /tmp (audit 1.4.4) ; chaque étape échoue FERMÉE :
+//   0. dossier créé sans -p puis vérifié (dossier, pas un lien, propriétaire attendu) ;
 //   1. sauvegarde de la configuration ;
 //   2. une minuterie détachée (nohup, insensible à la coupure de la session) qui, au bout de TIMER_SEC, restaure la sauvegarde et recharge le service ;
 //   3. le changement, validé (`sshd -t`) ; en cas d'échec de validation, restauration immédiate ;
@@ -11,6 +13,20 @@
 
 export const TIMER_SEC = 180;
 const PORT_RE = /^[1-9]\d{0,4}$/;
+const RID_CHECK = 'case "$RID" in *[!a-f0-9]*) echo "identifiant de correction invalide"; exit 1;; esac; [ "${#RID}" -eq 16 ] || { echo "identifiant de correction invalide"; exit 1; }';
+
+/** Dossier PRIVÉ du filet d'une correction sur l'hôte : créé et vérifié par la correction elle-même (voir `remediationCatalog`). Jamais dans /var/tmp ni /tmp. */
+export const rbDir = (prefix, rid) => `${prefix || ''}/var/lib/corvus-rb-${rid}`;
+
+/**
+ * Propriétaire attendu du dossier du filet, comme expression shell : `0` (root, y compris via `sudo -n`) en production. Sans sudo (hôte simulé des
+ * tests, où l'on n'est pas root), l'identité qui exécute les commandes. Valeur contrôlée : elle est insérée telle quelle dans un script.
+ */
+export function rbOwner({ owner, sudo } = {}) {
+  const o = String(owner ?? (sudo === 'never' ? '$(id -u)' : '0'));
+  if (!/^(\d{1,10}|\$\(id -u\))$/.test(o)) throw new Error('propriétaire du dossier du filet invalide');
+  return o;
+}
 
 /** Variables communes : `$S` = « sudo -n » sauf si l'on est root (jamais de mot de passe demandé ni conservé). */
 const head = (sudo) => (sudo === 'never' ? "S=''" : "S=''; [ \"$(id -u)\" = 0 ] || S='sudo -n'");
@@ -23,21 +39,69 @@ const head = (sudo) => (sudo === 'never' ? "S=''" : "S=''; [ \"$(id -u)\" = 0 ] 
  * @param {'auto'|'never'} [o.sudo] « never » : tests, hôte simulé sans sudo
  * @param {number} [o.timerSec]
  */
-export function remediationCatalog({ prefix = '', reload = 'systemctl reload sshd 2>/dev/null || systemctl reload ssh 2>/dev/null || service ssh reload', check = 'sshd -t', sudo = 'auto', timerSec = TIMER_SEC } = {}) {
+export function remediationCatalog({ prefix = '', reload = 'systemctl reload sshd 2>/dev/null || systemctl reload ssh 2>/dev/null || service ssh reload', check = 'sshd -t', sudo = 'auto', timerSec = TIMER_SEC, owner } = {}) {
   const H = head(sudo);
   const CONF = `${prefix}/etc/ssh/sshd_config`;
-  const RB = (ext) => `${prefix}/var/tmp/corvus-rb-$RID.${ext}`;
+  // --- Filet de retour arrière : dossier PRIVÉ (audit 1.4.4) -------------------------------------------------------------------------------
+  // Plus aucun fichier du filet dans /var/tmp ni /tmp (dossiers partagés, inscriptibles par tous, noms prévisibles) : tout vit dans
+  // /var/lib/corvus-rb-<rid>/ (bak, sh, pid), créé par `mkdir -m 700` SANS -p (échoue s'il existe déjà : un dossier posé à l'avance par un autre compte
+  // n'est jamais réutilisé), puis vérifié (dossier, pas un lien, propriétaire attendu). Chaque étape échoue FERMÉE : sans filet vérifié, rien ne change.
+  const OWN = rbOwner({ owner, sudo });
+  const PRE = [
+    'RID={{rid}}', RID_CHECK,
+    `OWN=${OWN}`,
+    `D="${prefix}/var/lib/corvus-rb-$RID"; BAK="$D/bak"; PIDF="$D/pid"; SCR="$D/sh"`,
+    'die() { echo "$1"; exit 1; }',
+    'own() { [ -e "$1" ] && [ ! -L "$1" ] && [ "$($S stat -c %u "$1")" = "$OWN" ]; }',
+  ].join('\n');
+  const MKDIR = [
+    'cleanup() { $S rm -f "$BAK" "$PIDF" "$SCR" 2>/dev/null; $S rmdir "$D" 2>/dev/null; }',
+    'abort() { echo "$1"; cleanup; exit 1; }',
+    '$S mkdir -m 700 "$D" || die "dossier du filet impossible à créer (existe déjà ?) : arrêt avant tout changement"',
+    '{ [ -d "$D" ] && own "$D"; } || abort "dossier du filet non conforme (lien ou propriétaire inattendu) : arrêt avant tout changement"',
+  ].join('\n');
+  /** Écriture du script de minuterie puis contrôles : il n'est lancé que s'il appartient à l'identité de root et n'est modifiable que par elle. */
+  const WRITE = (lines) => [
+    `printf '%s\\n' ${lines} | $S tee "$SCR" >/dev/null || abort "écriture du script de minuterie impossible : arrêt avant tout changement"`,
+    '$S chmod 700 "$SCR" || abort "droits du script de minuterie impossibles à poser : arrêt avant tout changement"',
+    '{ [ -f "$SCR" ] && own "$SCR"; } || abort "script de minuterie non conforme (absent, lien ou autre propriétaire) : arrêt avant tout changement"',
+    'M=$($S stat -c %a "$SCR"); case "$M" in ""|*[!0-7]*) abort "droits du script de minuterie illisibles : arrêt avant tout changement";; esac',
+    '[ $((0$M & 022)) -eq 0 ] || abort "script de minuterie modifiable par d\'autres que root : arrêt avant tout changement"',
+  ].join('\n');
+  /** Lancement, puis preuve que la minuterie TOURNE (PID écrit = processus vivant dont la ligne de commande contient bien notre script). */
+  const LAUNCH = [
+    `$S sh -c "nohup sh '$SCR' >/dev/null 2>&1 </dev/null & echo \\$! > '$PIDF'" || abort "lancement de la minuterie impossible : arrêt avant tout changement"`,
+    'PID=$($S cat "$PIDF" 2>/dev/null); case "$PID" in ""|*[!0-9]*) abort "PID de la minuterie illisible : arrêt avant tout changement";; esac',
+    '$S kill -0 "$PID" 2>/dev/null || abort "la minuterie ne tourne pas : arrêt avant tout changement"',
+    `{ $S cat "/proc/$PID/cmdline" 2>/dev/null | tr '\\0' ' ' | grep -qF "$SCR"; } || abort "le processus de la minuterie n'est pas le script attendu : arrêt avant tout changement"`,
+  ].join('\n');
+  /** Avant le CHANGEMENT : le filet est toujours là et la minuterie tourne encore (sinon : aucune modification). */
+  const VERIFY = (withBak) => [
+    `{ [ -d "$D" ] && own "$D" && ${withBak ? '[ -f "$BAK" ] && own "$BAK" && ' : ''}[ -f "$SCR" ] && own "$SCR"; } || die "filet de retour arrière absent ou non conforme : aucune modification"`,
+    'PID=$($S cat "$PIDF" 2>/dev/null); case "$PID" in ""|*[!0-9]*) die "minuterie introuvable : aucune modification";; esac',
+    `{ $S kill -0 "$PID" 2>/dev/null && $S cat "/proc/$PID/cmdline" 2>/dev/null | tr '\\0' ' ' | grep -qF "$SCR"; } || die "la minuterie ne tourne plus : aucune modification"`,
+  ].join('\n');
 
   /** Étapes « filet + changement d'une directive sshd ». */
   const sshdSetting = (key, value) => [
     {
       name: 'Poser le filet de retour arrière (sauvegarde + minuterie sur l\'hôte)',
-      run: `${H}\nRID={{rid}}\ncase "$RID" in *[!a-f0-9]*) echo "identifiant de correction invalide"; exit 1;; esac; [ "\${#RID}" -eq 16 ] || { echo "identifiant de correction invalide"; exit 1; }\nBAK="${RB('bak')}"; PIDF="${RB('pid')}"; SCR="${RB('sh')}"\n$S cp -p "${CONF}" "$BAK" || exit 1\nprintf '%s\\n' 'sleep ${timerSec}' "cp -p '$BAK' '${CONF}' && { ${reload}; }" "rm -f '$BAK' '$PIDF' '$SCR'" | $S tee "$SCR" >/dev/null\n$S sh -c "nohup sh '$SCR' >/dev/null 2>&1 </dev/null & echo \\$! > '$PIDF'"\necho "Filet posé : la configuration sera restaurée dans ${timerSec} s si personne ne l'annule."`,
+      run: [H, PRE, MKDIR,
+        `$S cp -p "${CONF}" "$BAK" || abort "sauvegarde de la configuration impossible : arrêt avant tout changement"`,
+        `$S cmp -s "${CONF}" "$BAK" || abort "sauvegarde non conforme : arrêt avant tout changement"`,
+        WRITE(`'sleep ${timerSec}' "cp -p '$BAK' '${CONF}' && { ${reload}; }" "rm -f '$BAK' '$PIDF' '$SCR'; rmdir '$D'"`), LAUNCH,
+        `echo "Filet posé : la configuration sera restaurée dans ${timerSec} s si personne ne l'annule."`].join('\n'),
       timeoutSec: 60,
     },
     {
       name: `Régler ${key} sur ${value} (validé avant rechargement)`,
-      run: `${H}\nRID={{rid}}\ncase "$RID" in *[!a-f0-9]*) echo "identifiant de correction invalide"; exit 1;; esac; [ "\${#RID}" -eq 16 ] || { echo "identifiant de correction invalide"; exit 1; }\nBAK="${RB('bak')}"; TMP="$(mktemp)"\n{ echo "${key} ${value}"; grep -v -i -E "^[[:space:]]*${key}[[:space:]=]" "${CONF}"; } > "$TMP"\n$S cp "$TMP" "${CONF}"; rm -f "$TMP"\nif ! $S ${check} 2>&1; then echo "Configuration refusée par sshd : restauration immédiate."; $S cp -p "$BAK" "${CONF}"; exit 1; fi\n{ ${reload}; } 2>&1\necho "${key} ${value} appliqué."`,
+      run: [H, PRE, VERIFY(true),
+        'TMP="$(mktemp)" || die "fichier temporaire impossible : aucune modification"',
+        `{ echo "${key} ${value}"; grep -v -i -E "^[[:space:]]*${key}[[:space:]=]" "${CONF}"; } > "$TMP"`,
+        `$S cp "$TMP" "${CONF}" || { rm -f "$TMP"; $S cp -p "$BAK" "${CONF}"; die "écriture de la configuration impossible : configuration d'origine remise"; }; rm -f "$TMP"`,
+        `if ! $S ${check} 2>&1; then echo "Configuration refusée par sshd : restauration immédiate."; $S cp -p "$BAK" "${CONF}"; exit 1; fi`,
+        `{ ${reload}; } 2>&1`,
+        `echo "${key} ${value} appliqué."`].join('\n'),
       timeoutSec: 60,
     },
   ];
@@ -45,7 +109,7 @@ export function remediationCatalog({ prefix = '', reload = 'systemctl reload ssh
   const plain = (name, run) => [{ name, run: `${H}\n${run}`, timeoutSec: 120 }];
 
   return Object.freeze({
-    'ssh.root-login': { title: 'Interdire la connexion SSH directe en root', cutsAccess: true, timer: true, steps: sshdSetting('PermitRootLogin', 'no'), undo: 'Remettre « PermitRootLogin » à sa valeur précédente (sauvegarde sur l\'hôte : /var/tmp/corvus-rb-*.bak).' },
+    'ssh.root-login': { title: 'Interdire la connexion SSH directe en root', cutsAccess: true, timer: true, steps: sshdSetting('PermitRootLogin', 'no'), undo: 'Remettre « PermitRootLogin » à sa valeur précédente (sauvegarde sur l\'hôte : /var/lib/corvus-rb-*/bak).' },
     'ssh.password-auth': { title: 'Désactiver l\'authentification SSH par mot de passe', cutsAccess: true, timer: true, steps: sshdSetting('PasswordAuthentication', 'no'), undo: 'Remettre « PasswordAuthentication yes ».' },
     'ssh.empty-passwords': { title: 'Refuser les mots de passe vides en SSH', cutsAccess: false, timer: true, steps: sshdSetting('PermitEmptyPasswords', 'no'), undo: 'Remettre « PermitEmptyPasswords yes ».' },
     'ssh.x11-forwarding': { title: 'Désactiver la redirection X11 par SSH', cutsAccess: false, timer: true, steps: sshdSetting('X11Forwarding', 'no'), undo: 'Remettre « X11Forwarding yes ».' },
@@ -53,8 +117,8 @@ export function remediationCatalog({ prefix = '', reload = 'systemctl reload ssh
     'fw.enable': {
       title: 'Activer le pare-feu ufw (SSH autorisé d\'abord)', cutsAccess: true, timer: true, needsPort: true,
       steps: [
-        { name: 'Poser le filet de retour arrière (désactivation d\'ufw dans le délai)', run: `${H}\nRID={{rid}}\ncase "$RID" in *[!a-f0-9]*) echo "identifiant de correction invalide"; exit 1;; esac; [ "\${#RID}" -eq 16 ] || { echo "identifiant de correction invalide"; exit 1; }\nPIDF="${RB('pid')}"; SCR="${RB('sh')}"\ncommand -v ufw >/dev/null 2>&1 || { echo "ufw n'est pas installé : correction non applicable."; exit 1; }\nprintf '%s\\n' 'sleep ${timerSec}' 'ufw disable' "rm -f '$PIDF' '$SCR'" | $S tee "$SCR" >/dev/null\n$S sh -c "nohup sh '$SCR' >/dev/null 2>&1 </dev/null & echo \\$! > '$PIDF'"\necho "Filet posé : ufw sera désactivé dans ${timerSec} s si personne ne l'annule."`, timeoutSec: 60 },
-        { name: 'Autoriser SSH puis activer ufw', run: `${H}\n$S ufw allow {{port}}/tcp 2>&1 && $S ufw --force enable 2>&1`, timeoutSec: 60 },
+        { name: 'Poser le filet de retour arrière (désactivation d\'ufw dans le délai)', run: [H, PRE, 'command -v ufw >/dev/null 2>&1 || die "ufw n\'est pas installé : correction non applicable."', MKDIR, WRITE(`'sleep ${timerSec}' 'ufw disable' "rm -f '$PIDF' '$SCR'; rmdir '$D'"`), LAUNCH, `echo "Filet posé : ufw sera désactivé dans ${timerSec} s si personne ne l'annule."`].join('\n'), timeoutSec: 60 },
+        { name: 'Autoriser SSH puis activer ufw', run: [H, PRE, VERIFY(false), '$S ufw allow {{port}}/tcp 2>&1 && $S ufw --force enable 2>&1'].join('\n'), timeoutSec: 60 },
       ],
       undo: 'sudo ufw disable',
     },

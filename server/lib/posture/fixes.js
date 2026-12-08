@@ -9,7 +9,7 @@
 //  - le journal reçoit qui / quoi / où / résultat, jamais la sortie des commandes.
 import crypto from 'node:crypto';
 import { HttpError } from '../validate.js';
-import { remediationCatalog, paramDefs, TIMER_SEC } from './remediations.js';
+import { remediationCatalog, paramDefs, TIMER_SEC, rbDir, rbOwner } from './remediations.js';
 import { checkById } from './checks.js';
 import { notApplicable } from './service.js';
 import { RESERVED_PREFIX } from '../automation/service.js';
@@ -97,11 +97,19 @@ export class FixService {
    */
   async #disarm(hostId, rid) {
     if (!RID_RE.test(rid)) return 'unknown';
-    const pre = `/var/tmp/corvus-rb-${rid}`;
-    const P = this.options.prefix || '';
+    const D = rbDir(this.options.prefix, rid);
     const S = this.options.sudo === 'never' ? "S=''" : "S=''; [ \"$(id -u)\" = 0 ] || S='sudo -n'";
+    // Audit 1.4.4 : le PID est lu dans le dossier PRIVÉ de root, et on ne tue QUE si ce processus est bien le script de minuterie que nous avons lancé
+    // (sa ligne de commande contient son chemin). Dossier disparu = la minuterie a déjà tourné et nettoyé. Tout le reste : « unknown », sans rien tuer.
     const script = `${S}
-if [ -e '${P}${pre}.pid' ]; then PID=$(cat '${P}${pre}.pid' 2>/dev/null); [ -n "$PID" ] && $S kill "$PID" 2>/dev/null; $S rm -f '${P}${pre}.bak' '${P}${pre}.pid' '${P}${pre}.sh'; echo CV-ARMED; else echo CV-FIRED; fi`;
+OWN=${rbOwner(this.options)}; D='${D}'
+own() { [ -e "$1" ] && [ ! -L "$1" ] && [ "$($S stat -c %u "$1")" = "$OWN" ]; }
+if [ ! -e "$D" ] && [ ! -L "$D" ]; then echo CV-FIRED; exit 0; fi
+if [ -d "$D" ] && own "$D"; then
+  PID=$($S cat "$D/pid" 2>/dev/null)
+  case "$PID" in ""|*[!0-9]*) echo CV-UNKNOWN; exit 0;; esac
+  if $S cat "/proc/$PID/cmdline" 2>/dev/null | tr '\\0' ' ' | grep -qF "$D/sh"; then $S kill "$PID" 2>/dev/null; $S rm -f "$D/bak" "$D/pid" "$D/sh"; $S rmdir "$D"; echo CV-ARMED; else echo CV-UNKNOWN; fi
+else echo CV-UNKNOWN; fi`;
     try {
       const r = await this.execFor(hostId)(script, { timeoutMs: 20_000, maxBytes: 4096 });
       const out = Buffer.isBuffer(r.stdout) ? r.stdout.toString('utf8') : String(r.stdout ?? '');
@@ -115,9 +123,12 @@ if [ -e '${P}${pre}.pid' ]; then PID=$(cat '${P}${pre}.pid' 2>/dev/null); [ -n "
     fix.status = 'verifying';
     if (await this.#reachable(host.id)) {
       const disarmed = await this.#disarm(host.id, fix.rid);
+      const ok = runStatus === 'succeeded';
+      // Le playbook a ÉCHOUÉ et il n'y a plus de dossier du filet : la correction s'est arrêtée avant de rien changer (filet impossible à poser, ou nettoyé
+      // par l'étape elle-même). Ce n'est pas un « retour arrière » : rien n'avait été modifié (audit 1.4.4 : les étapes échouent fermées).
+      if (disarmed === 'fired' && !ok) return this.#finish(fix, host, 'failed', "la correction s'est arrêtée AVANT tout changement (le filet de retour arrière n'a pas pu être posé ou vérifié) : la configuration n'a pas été touchée et l'accès est intact", { user, ip });
       // La minuterie a déjà tourné (hôte lent, délai court) : la configuration d'origine est revenue. Ce n'est PAS une réussite.
       if (disarmed === 'fired') return this.#finish(fix, host, 'rolled-back', "la minuterie de retour arrière de l'hôte avait DÉJÀ restauré la configuration avant la vérification : rien n'est corrigé. Réessayez ; si l'hôte est lent, ce délai est trop court.", { user, ip });
-      const ok = runStatus === 'succeeded';
       return this.#finish(fix, host, ok ? 'done' : 'failed', ok
         ? `correction appliquée, accès vérifié par une NOUVELLE connexion${disarmed === 'armed' ? ', filet de retour arrière désarmé' : ' (désarmement du filet à vérifier sur l\'hôte)'} ; relancez un audit pour le vérifier`
         : `le playbook a fini en « ${runStatus} » ; l'accès est intact${disarmed === 'armed' ? '' : ' (filet à désarmer sur l\'hôte)'}`, { user, ip });
@@ -131,7 +142,7 @@ if [ -e '${P}${pre}.pid' ]; then PID=$(cat '${P}${pre}.pid' 2>/dev/null); [ -n "
       await sleep(this.pollMs);
       if (await this.#reachable(host.id)) return this.#finish(fix, host, 'rolled-back', 'la correction coupait l\'accès : la configuration a été RESTAURÉE automatiquement par la minuterie de l\'hôte. Rien n\'est corrigé ; ne relancez pas cette correction sans comprendre pourquoi.', { user, ip });
     }
-    return this.#finish(fix, host, 'lost', `l'hôte n'est pas revenu dans le délai : la minuterie a pu échouer. Intervenez sur l'hôte (console) : restaurez /var/tmp/corvus-rb-${fix.rid}.bak ou /etc/ssh/sshd_config, puis rechargez SSH.`, { user, ip });
+    return this.#finish(fix, host, 'lost', `l'hôte n'est pas revenu dans le délai : la minuterie a pu échouer. Intervenez sur l'hôte (console) : restaurez /var/lib/corvus-rb-${fix.rid}/bak (sauvegarde, dossier réservé à root) ou /etc/ssh/sshd_config, puis rechargez SSH.`, { user, ip });
   }
 
   #finish(fix, host, status, message, { user, ip }) {
