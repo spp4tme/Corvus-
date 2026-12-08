@@ -6,6 +6,17 @@ Publier une version : mettre à jour ce fichier, `package.json` et `agent/Cargo.
 
 ## [Non publié]
 
+## [1.4.3] - 2026-12-08
+
+Correctif de sécurité des dépendances de l'agent. Même contenu fonctionnel que la 1.4.2.
+
+### Sécurité
+- **`serde_json` 1.0.154 → 1.0.157** dans l'agent (RUSTSEC-2026-0649, RUSTSEC-2026-0650, RUSTSEC-2026-0659, publiés le 6 décembre 2026) : un `RawValue` désérialisé depuis une `Map`
+  sans validation JSON, un dépassement de pile par `RawValue` imbriqué malgré la limite de profondeur, et un message d'erreur non UTF-8 pour une clé booléenne.
+  **Exposition de l'agent faible** : il ne désérialise que des messages signés de son propre serveur Corvus, sans `RawValue` ni table à clé booléenne. Corrigé quand même : `cargo audit`
+  faisait échouer la CI (étiquette `v1.4.2`) et les binaires de la 1.4.2 embarquent encore la version concernée, d'où cette publication. Seule cette ligne change dans `Cargo.lock`.
+- Aucun avis sur les 160 paquets Rust du verrou après correction (contrôle OSV) ; `npm audit` inchangé (aucune vulnérabilité haute ou critique).
+
 ## [1.4.2] - 2026-12-01
 
 **Notifications au choix.** Jusqu'ici, seules les alertes et la séquence « commande terminée » d'un terminal produisaient une notification, et
