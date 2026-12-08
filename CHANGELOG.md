@@ -6,6 +6,32 @@ Publier une version : mettre à jour ce fichier, `package.json` et `agent/Cargo.
 
 ## [Non publié]
 
+## [1.4.4] - 2026-12-08
+
+Correctif de sécurité (gravité **moyenne**) du filet de retour arrière des corrections guidées, et un défaut d'interface (onglets de la vue Admin) à l'origine d'un test instable.
+Les mises à jour de dépendances fusionnées depuis la 1.4.3 (ws, sha2, sysinfo, tungstenite 0.30 et les actions GitHub) sont dans cette version.
+
+### Sécurité
+- **Moyenne — chemins prévisibles dans `/var/tmp`** : le filet de retour arrière posait sa sauvegarde, son script de minuterie et son PID dans `/var/tmp/corvus-rb-<rid>.{bak,sh,pid}`, dossier **partagé** dont
+  l'identifiant se lit dans `ps`. Un compte local hostile pouvait créer ces fichiers (ou des liens) avant root : si l'écriture du script échouait, `nohup sh "$SCR"` **exécutait en root le script de l'attaquant** ;
+  `cp -p` pouvait écraser un fichier arbitraire ; `#disarm` pouvait faire tuer un processus qui n'était pas le sien.
+  **L'exploitation exige un compte local hostile sur l'hôte cible** ; les protections du noyau (`fs.protected_regular`, `fs.protected_symlinks`) en couvrent une partie selon la distribution, **pas tous les cas**
+  (Alpine, noyaux sans systemd).
+  Corrigé : dossier **privé** `/var/lib/corvus-rb-<rid>/` créé par `mkdir -m 700` sans `-p` puis vérifié (dossier, pas un lien, propriétaire root) ; plus aucun fichier du filet dans `/var/tmp` ni `/tmp` ; chaque étape
+  **échoue fermée** (rien n'est modifié sans filet posé *et* minuterie vérifiée vivante) ; script de minuterie contrôlé (propriétaire, droits) avant lancement ; `#disarm` ne tue que le processus qu'il a lancé
+  (`/proc/<pid>/cmdline`), sinon résultat « inconnu ». Même traitement pour `fw.enable`. Détails : `docs/audit-1.4.0.md` (suivi 1.4.4).
+  *Essayé avec un hôte simulé (faux sshd, vrai bash) et la CI Linux, **pas** sur un vrai hôte avec un vrai `sshd`. Le retour arrière sur un hôte réel reste non éprouvé.*
+
+### Corrigé
+- Une correction qui s'arrêtait avant tout changement (filet impossible à poser) était annoncée « retour arrière déjà effectué » (`rolled-back`) : elle est maintenant « échec », avec l'explication.
+- **Vue Admin** : la réponse tardive d'un onglet ou d'un hôte déjà quitté (par exemple « Services », lent) pouvait **remplacer l'onglet affiché**. Chaque rendu écrit désormais dans son propre conteneur. C'était la
+  cause du test instable « barre de commande… vues Commandes / Admin » (`test/ui.test.js`), qui échouait sous charge.
+
+### Tests
+- `test/posture-fixes.test.js` : 10 tests ajoutés pour le filet (dont 2 sautés sous Windows sans mode développeur : liens symboliques) ; `test/ui.test.js` : « admin : la réponse tardive… » (réponses retenues par une
+  barrière, sans délai).
+- Sous Windows (Git Bash/NTFS), les modes POSIX ne sont pas émulés : les tests retirent `-m 700` de `mkdir` et simulent `tee` ou `stat` en modifiant le texte de la commande ; le vrai `mkdir -m 700` est exécuté par la CI Linux.
+
 ## [1.4.3] - 2026-12-08
 
 Correctif de sécurité des dépendances de l'agent. Même contenu fonctionnel que la 1.4.2.

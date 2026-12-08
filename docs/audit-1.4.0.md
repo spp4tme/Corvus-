@@ -39,3 +39,38 @@ passent par les playbooks), tout le reste borné et journalisé.
 - **Application de mises à jour sur une vraie machine** : non essayée ; la survie d'une transaction à une coupure SSH (`trap '' HUP`) n'a pas été vérifiée sur un vrai hôte.
 - **Instantané avant mise à jour** : non intégré (refusé).
 - Un administrateur global peut toujours **supprimer** un playbook « Posture-fix » (ce qui supprime simplement la correction ; elle sera refabriquée au prochain lancement).
+
+## Suivi 1.4.4 — chemins prévisibles dans `/var/tmp` (gravité moyenne)
+
+Relu après la 1.4.0 : le **filet de retour arrière** des corrections guidées (SSH, pare-feu) posait sa sauvegarde, son script de minuterie et son fichier PID dans
+`/var/tmp/corvus-rb-<rid>.{bak,sh,pid}`. `/var/tmp` est un dossier **partagé** (inscriptible par tous) et le `rid` se lit dans `ps` et `/proc/*/cmdline` : un compte
+local de l'hôte pouvait donc créer ces fichiers (ou des liens symboliques) **avant** root.
+
+| Gravité | Problème | Conséquence |
+|---|---|---|
+| **Moyenne** | Si l'écriture du script par `tee` échouait (fichier de l'attaquant non inscriptible), le pipeline `printf \| tee` **ne faisait pas échouer l'étape** et `nohup sh "$SCR"` **exécutait en root le script de l'attaquant**. | Exécution de code en root sur l'hôte cible. |
+| **Moyenne** | `cp -p` de `sshd_config` vers `$BAK` suivait un lien posé à l'avance. | Écrasement d'un fichier arbitraire par root. |
+| **Moyenne** | `#disarm` faisait `kill "$PID"` en root sur un PID lu dans un fichier qu'un autre compte avait pu écrire. | Arrêt d'un processus quelconque. |
+| Faible | Une pose de filet qui échouait avant tout changement était rapportée « retour arrière déjà fait » (`rolled-back`). | Message faux (rien n'avait été modifié). |
+
+**Exposition réelle, honnêtement.** L'exploitation exige **un compte local hostile sur l'hôte cible** et une correction lancée par un administrateur pendant ce temps.
+Les protections du noyau (`fs.protected_regular`, `fs.protected_symlinks`) couvrent **une partie** des cas selon la distribution, pas tous (Alpine, noyaux sans systemd).
+
+**Correctif (1.4.4).**
+- Tout le filet vit dans un **dossier privé** `/var/lib/corvus-rb-<rid>/` (`bak`, `sh`, `pid`), créé par `mkdir -m 700` **sans `-p`** (il échoue s'il existe déjà : un dossier ou un lien posé à
+  l'avance n'est jamais réutilisé), puis vérifié (dossier, pas un lien, propriétaire attendu = root). Plus aucun fichier dans `/var/tmp` ni `/tmp`.
+- Chaque étape **échoue fermée** : sauvegarde (puis comparée à l'original), écriture du script (statut de `tee` testé), droits, lancement de la minuterie, écriture du PID. La minuterie doit
+  **tourner** (PID vivant dont la ligne de commande contient le script) avant l'étape de changement, qui le revérifie ; sinon la correction s'arrête **avant toute modification** et nettoie ce qu'elle a créé.
+- Le script de minuterie n'est lancé que s'il appartient à root et n'est modifiable que par lui (`stat -c %u`, mode sans écriture pour les autres).
+- **`#disarm` ne tue que ce qu'il a lancé** : PID lu dans le dossier privé, `kill` seulement si `/proc/<pid>/cmdline` contient le script ; sinon résultat « inconnu » (« désarmement du filet à vérifier »).
+- Même traitement pour `fw.enable` (filet de désactivation d'ufw). Le message « lost » et l'annulation indiquent le nouveau chemin.
+
+**Tests** (`test/posture-fixes.test.js`, chacun écrit d'abord **rouge** sur le code d'origine) : script posé à l'avance et non inscriptible (jamais exécuté) ; liens symboliques sur `.sh`, `.bak`, `.pid`
+(aucune cible écrasée) ; dossier privé déjà présent (dossier, fichier, lien) ; mauvais propriétaire ; échec de `tee` ; script modifiable par d'autres ; PID falsifié (aucun `kill`, résultat « à vérifier ») ;
+`fw.enable` ; aucun fichier du filet dans `/var/tmp` ni `/tmp` après succès, retour arrière ou arrêt ; cas normal et retour arrière automatique inchangés.
+
+**Non essayé, reste ouvert.**
+- **Sur un vrai hôte avec un vrai `sshd`** : jamais (hôte simulé, vrai bash) ; pas non plus avec un compte local réellement hostile ni avec un noyau et un `sudo` réels.
+- Les tests de **liens symboliques** et le `mkdir -m 700` réel ne tournent que sous **Linux** (la CI) : sous Git Bash/Windows les modes POSIX ne sont pas émulés (le test retire `-m 700` et les liens sont sautés).
+- La vérification de la minuterie lit `/proc/<pid>/cmdline` et utilise `stat -c` : un hôte sans l'un ou l'autre **refuse la correction** (échec fermé, rien de modifié).
+- La minuterie ne survit toujours pas à un redémarrage de l'hôte.
