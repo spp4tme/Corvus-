@@ -4,6 +4,7 @@ import { test, describe, before, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { startCorvus, CorvusClient, makeUser } from './helpers/corvus.js';
 import { CATALOG, PREF_KEYS, entryKey, alertKey } from '../server/lib/notifications.js';
 import { HostStatus } from '../server/lib/hoststatus.js';
@@ -15,7 +16,7 @@ describe('catalogue', () => {
     const types = new Set(CATALOG.map((c) => c.type));
     const src = [];
     const walk = (d) => { for (const f of fs.readdirSync(d)) { const p = path.join(d, f); if (fs.statSync(p).isDirectory()) walk(p); else if (p.endsWith('.js')) src.push(fs.readFileSync(p, 'utf8')); } };
-    walk(new URL('../server', import.meta.url).pathname);
+    walk(fileURLToPath(new URL('../server', import.meta.url))); // « .pathname » donne « /C:/… » sous Windows
     const used = new Set();
     for (const s of src) for (const m of s.matchAll(/(?:journal|this\.journal|ctx\.journal)\??\.add\(\{[^}]*?type: '([a-z-]+)'/g)) used.add(m[1]);
     used.delete('sftp'); // vérifié ci-dessous : présent
