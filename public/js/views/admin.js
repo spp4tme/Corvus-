@@ -18,6 +18,9 @@ export default {
     let tab = prefs.get('adminTab', 'services');
     let timer = null;
     const content = h('div');
+    // Chaque rendu (changement d'hôte ou d'onglet) a SON conteneur, capturé par le chargeur à l'appel (`content = current`) : la réponse tardive d'un onglet
+    // ou d'un hôte déjà quitté écrit dans un conteneur détaché, jamais par-dessus ce qui est affiché (cause d'un test instable sous charge).
+    let current = content;
     const picker = hostPicker((id) => { hostId = id; render(); });
     const tabs = segmented([
       { value: 'services', label: 'Services' }, { value: 'logs', label: 'Journal' }, { value: 'firewall', label: 'Pare-feu' },
@@ -33,11 +36,14 @@ export default {
 
     function render() {
       clearTimeout(timer);
-      if (!state.host(hostId)) return replace(content, emptyState({ icon: 'settings', title: 'Choisissez un hôte', text: 'Services, journal, pare-feu, utilisateurs et mises à jour de la machine.' }));
+      const box = h('div');
+      content.replaceChildren(box);
+      current = box;
+      if (!state.host(hostId)) return replace(box, emptyState({ icon: 'settings', title: 'Choisissez un hôte', text: 'Services, journal, pare-feu, utilisateurs et mises à jour de la machine.' }));
       ({ services, logs, firewall, users, updates, sudo })[tab]?.();
     }
 
-    async function services() {
+    async function services(content = current) {
       replace(content, loadingState('systemctl…'));
       let data;
       try { data = await get(api('admin/services')); } catch (err) { return replace(content, errorState(err, services)); }
@@ -67,7 +73,7 @@ export default {
       draw();
     }
 
-    async function logs(unit) {
+    async function logs(unit, content = current) {
       const unitIn = input({ value: unit || '', placeholder: 'service (vide = tout)', 'aria-label': 'Service' });
       const prio = select([{ value: '', label: 'Toutes priorités' }, ...PRIO.map((p, i) => ({ value: String(i), label: `≤ ${p}` }))], { value: '', 'aria-label': 'Priorité' });
       const grep = input({ type: 'search', placeholder: 'Filtrer le texte…', 'aria-label': 'Filtrer le texte', class: 'input search' });
@@ -104,7 +110,7 @@ export default {
       poll(true);
     }
 
-    async function firewall() {
+    async function firewall(content = current) {
       replace(content, loadingState('Pare-feu…'));
       let fw;
       try { fw = await get(api('admin/firewall')); } catch (err) { return replace(content, errorState(err, firewall)); }
@@ -136,7 +142,7 @@ export default {
         h('p', { class: 'dim' }, `Garde-fou : Corvus refuse de bloquer le port SSH qu'il utilise (${state.host(hostId)?.port || 22}).`));
     }
 
-    async function users() {
+    async function users(content = current) {
       replace(content, loadingState());
       let data;
       try { data = await get(api('admin/users')); } catch (err) { return replace(content, errorState(err, users)); }
@@ -159,7 +165,7 @@ export default {
       draw();
     }
 
-    async function updates() {
+    async function updates(content = current) {
       replace(content, loadingState('Recherche des mises à jour…'));
       let up;
       try { up = await get(api('admin/updates')); } catch (err) { return replace(content, errorState(err, updates)); }
@@ -179,7 +185,7 @@ export default {
           h('span', { class: 'grow mono' }, u.name), h('span', { class: 'dim' }, u.from ? `${u.from} → ${u.version}` : u.version), u.security ? badge('sécurité', 'danger') : null))) : null);
     }
 
-    async function sudo() {
+    async function sudo(content = current) {
       if (!isAdmin()) return replace(content, h('p', { class: 'dim' }, 'Réservé aux administrateurs.'));
       replace(content, loadingState());
       let r;

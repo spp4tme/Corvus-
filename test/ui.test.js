@@ -430,6 +430,32 @@ test('mobile 375px : barre de commande (règles de risque) et vues Commandes / A
   await ctx.close();
 });
 
+test('admin : la réponse TARDIVE d\'un autre onglet n\'écrase jamais l\'onglet affiché (cause du test instable « barre de commande… Admin » sous charge)', async (t) => {
+  if (!browser) return t.skip('aucun navigateur disponible');
+  const ctx = await browser.newContext({ viewport: { width: 1100, height: 800 } });
+  const page = await ctx.newPage();
+  const errors = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  // Les réponses « services » sont RETENUES jusqu'à ce que le test les relâche : un hôte lent ou une machine chargée, rendu déterministe (aucun délai à régler).
+  let release; const gate = new Promise((r) => { release = r; });
+  await page.route('**/admin/services', async (route) => { await gate; await route.continue(); });
+  try {
+    await page.goto(env.base);
+    await uiLogin(page);
+    await page.getByRole('heading', { name: 'Pi du salon' }).waitFor();
+    await page.goto(`${env.base}/#/admin`); // monte la vue : l'onglet « Services » lance sa requête, retenue
+    await page.getByLabel('Hôte').selectOption({ label: 'Pi du salon' }); // un second rendu : une seconde requête « services », retenue elle aussi
+    await page.getByRole('tab', { name: 'Sudo' }).click();
+    await page.getByText(/sudo -n|Aucun outil/).first().waitFor(); // l'onglet Sudo est affiché pendant que les services sont toujours en route
+    const late = page.waitForResponse((r) => /admin\/services/.test(r.url()));
+    release(); // les réponses périmées arrivent MAINTENANT, après celle de l'onglet affiché
+    await late;
+    await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))); // le navigateur a appliqué ce que le code de la page en a fait
+    assert.equal(await page.getByText(/sudo -n|Aucun outil/).first().isVisible(), true, 'une réponse périmée a remplacé l\'onglet Sudo affiché');
+    assert.deepEqual(errors, []);
+  } finally { release(); await ctx.close(); }
+});
+
 test('tous les écrans : aucun débordement horizontal à 320, 375, 768 et 1280 px', async (t) => {
   if (!browser) return t.skip('aucun navigateur disponible');
   await env.client.login();
